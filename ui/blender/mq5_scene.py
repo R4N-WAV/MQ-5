@@ -59,8 +59,16 @@ def finish_paint(name, base, kind):
     """Industrial paint finishes, in design units (1 unit = 1 px at 100 %).
     hammertone: dimpled metallic-flake paint (broadcast and test gear); wrinkle: fine crinkle paint;
     satin: plain satin enamel with a faint orange-peel."""
+    if kind == "gloss":       # piano lacquer
+        return principled(name, base, 0.08, metal=0.0, coat=1.0, spec=0.6)
+    if kind == "glass":       # smoked glass front
+        return principled(name, base, 0.03, metal=0.0, coat=1.0, spec=0.8)
     if kind == "hammertone":
         m = principled(name, base, 0.40, metal=0.55, coat=0.15, spec=0.5)
+    elif kind == "anodised":  # bead-blasted anodised aluminium
+        m = principled(name, base, 0.48, metal=0.35, coat=0.0, spec=0.5)
+    elif kind == "softtouch": # rubberised, velvety
+        m = principled(name, base, 0.85, metal=0.0, coat=0.0, spec=0.25)
     elif kind == "wrinkle":
         m = principled(name, base, 0.62, metal=0.0, coat=0.0, spec=0.4)
     else:
@@ -81,6 +89,10 @@ def finish_paint(name, base, kind):
         cr = nt.nodes.new("ShaderNodeMix"); cr.data_type = "RGBA"; cr.inputs["Factor"].default_value = 0.18
         cr.inputs["A"].default_value = (*base, 1.0); cr.inputs["B"].default_value = (*(c * 1.35 for c in base), 1.0)
         nt.links.new(vo.outputs["Distance"], cr.inputs["Factor"]); nt.links.new(cr.outputs["Result"], b.inputs["Base Color"])
+    elif kind in ("anodised", "softtouch"):
+        nz = nt.nodes.new("ShaderNodeTexNoise"); nz.inputs["Scale"].default_value = 4.0; nz.inputs["Detail"].default_value = 6
+        nt.links.new(tc.outputs["Object"], nz.inputs["Vector"]); nt.links.new(nz.outputs["Fac"], bump.inputs["Height"])
+        bump.inputs["Strength"].default_value = 0.06 if kind == "anodised" else 0.02
     elif kind == "wrinkle":
         nz = nt.nodes.new("ShaderNodeTexNoise"); nz.inputs["Scale"].default_value = 1.6; nz.inputs["Detail"].default_value = 12
         nt.links.new(tc.outputs["Object"], nz.inputs["Vector"]); nt.links.new(nz.outputs["Fac"], bump.inputs["Height"])
@@ -91,6 +103,8 @@ def finish_paint(name, base, kind):
         bump.inputs["Strength"].default_value = 0.04
     nt.links.new(bump.outputs["Normal"], b.inputs["Normal"])
     return m
+
+FINISHES = ("hammertone", "wrinkle", "satin", "anodised", "softtouch", "gloss", "glass")
 
 def brushed(name, base, rough, metal, aniso, coat):
     m = principled(name, base, rough, metal, coat, aniso)
@@ -181,10 +195,11 @@ def value_angle(v): return -135 + 270 * v
 # ------------------------------------------------------------------ scene
 def make_mats(P):
     return {
-        "panel": finish_paint("panel", P["panel"], P["finish"]) if P.get("finish") in ("hammertone", "wrinkle", "satin")
+        "panel": finish_paint("panel", P["panel"], P["finish"]) if P.get("finish") in FINISHES
                  else brushed("panel", P["panel"], P["rough"], P["metal"], P["aniso"], P["coat"]),
         "print": principled("print", P["print"], 0.45),
-        "knob": resin("knob", P["knob"]),
+        "knob": (brushed("knob", P["knob"], 0.25, 1.0, 0.4, 0.0) if P.get("knobmetal")
+                 else principled("knob", P["knob"], 0.06, coat=1.0, spec=0.6) if P.get("knobgloss") else resin("knob", P["knob"])),
         "cap": brushed("cap", P["cap"], 0.22 if P["capmetal"] else 0.24, P["capmetal"], 0.5 if P["capmetal"] else 0.0, 0.0) if P["capmetal"] else resin("cap", P["cap"]),
         "index": principled("index", P.get("index", (0.86, 0.82, 0.70)), 0.35),
         "label": principled("label", P.get("label", (0.86, 0.82, 0.70)), 0.35),
@@ -205,7 +220,8 @@ def build(palette, state, view, production=False):
     # hardware plate (bottom section, y in [0, 560]) and top plate (analyzer bezel, y in [560, 930])
     box("hw_plate", W / 2, H_HW / 2, -6, W, H_HW, 12, mats["panel"], bevel=2.5)
     if view in ("expanded", "knob"):
-        box("top_plate", W / 2, H_HW + H_TOP / 2, -6, W, H_TOP, 12, mats["panel"], bevel=2.5)
+        top_mat = finish_paint("panel_top", P["panel"], P["top_finish"]) if P.get("top_finish") else mats["panel"]
+        box("top_plate", W / 2, H_HW + H_TOP / 2, -6, W, H_TOP, 12, top_mat, bevel=2.5)
         gx0, gy0, gw, gh = 76, H_HW + (H_TOP - 324) / 2, 1048, 324
         box("bezel", gx0 + gw / 2, gy0 + gh / 2, 1.0, gw + 20, gh + 20, 4, mats["bezel"], bevel=3)
         box("screen", gx0 + gw / 2, gy0 + gh / 2, 3.2, gw, gh, 0.6, mats["glass"])
