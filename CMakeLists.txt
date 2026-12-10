@@ -23,7 +23,7 @@ target_include_directories(mq5_math INTERFACE src)
 add_library(mq5_dsp INTERFACE)
 target_link_libraries(mq5_dsp INTERFACE mq5_math)
 
-add_library(mq5_engine STATIC src/engine/engine.cpp src/engine/state.cpp)
+add_library(mq5_engine STATIC src/engine/params.cpp src/engine/engine.cpp src/engine/engine_line.cpp src/engine/state.cpp)
 target_link_libraries(mq5_engine PUBLIC mq5_dsp)
 mq5_warnings(mq5_engine)
 
@@ -52,7 +52,7 @@ if(MQ5_BUILD_TESTS)
   target_include_directories(mq5_unit PRIVATE tests)
   mq5_warnings(mq5_unit)
   # One CTest entry per test-ID group so failures are reported by T-ID.
-  foreach(tid T01 T02 T03 T04 T05 T06 T07 T08 T09 T10 T11 P00)
+  foreach(tid T01 T02 T03 T04 T05 T06 T07 T08 T09 T10 T11 T13 P00)
     add_test(NAME ${tid} COMMAND mq5_unit --filter ${tid})
   endforeach()
 endif()

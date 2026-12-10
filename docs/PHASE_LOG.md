@@ -37,3 +37,30 @@ Measured (test run 2026-12-10, `mq5_unit`, 28 cases, 148 checks, 0 failures):
 | T06 exposure memory (6 dB initial) | t90 0.185 / 0.208 / 0.312 s for 20 ms / 200 ms / 4 s exposure |
 
 Bug found and fixed in Phase 2: `Knee::residual` sign (caught by J-integral fixture, retained).
+
+## Phase 3 · Engine — verified (functional), CPU not yet acceptable (Phase 4)
+- Files: `src/engine/{params,engine,engine_line,state}.{h,cpp}`, `lab/harness/harness.h`, `lab/tools/{render,bench}.cpp`.
+- Logical source-time pipeline exactly as D02: raw ring → DECLIP evidence → restored input → Input → 2× → magnetic → pass → static EQ → common analysis bus → PUMP/COMP/EXPAND (band order) → CLIP parallel corrections (one 30 R alignment) → valve → decimation → Auto Gain → Output → bypass/audition.
+- Controls: ring of complete parameter frames at source time; consumers read at C0 (t−H), C1 (t−H−(L0−1)/4), output (t−D). VST3 queue semantics (ramp from offset −1 / previous point, last-wins duplicates, zero-sample flush). CLIP weights/containment delayed 30 R with the tap.
+- Discrete changes: two config slots per band, 10 ms raised-cosine complementary crossfade, newest pending coalesced; fresh lanes cold-start at the DC steady state of their input.
+- Commands: `./build/linux-release/mq5_unit` (43 cases, 2528 checks, 0 failures); ASan+UBSan (GCC) 43/43 clean.
+
+| Test | Engine-level result |
+|---|---|
+| T02 latency | linearized impulse peaks exactly at D: 362 @44.1k, 353 @48k, 609 @96k |
+| T02 bypass | settled bypass == raw delayed D bit-for-bit, float, in-place, irregular partitions |
+| T02 centre | PUMP/COMP/CLIP(B1,B4) at 0 with latent makeup/softness/EQ: **bit-identical** to neutral. COMP −60% then centre: module exact 0 immediately (linearized); full line residue is line memory, exactly 0 by 2.3 s |
+| T02 pass | B1 24 dB/oct HP retained in COMP at zero and with dormant +12 dB EQ: identical; 40 Hz −38.2 dB |
+| T04 | orthogonal input leak 0 for Mid/Side/Left/Right; dual-mono Mid vs Stereo 2.2e-15 (EQ), 1.1e-15 (COMP); two coincident full CLIP bands == one copy (2.8e-18 rms) |
+| T05 | control trough at source sample 1200 exactly (−5.0000 dB); unity at 400 ms; stopped transport → 0 dB |
+| T06 | −60 dBFS 400 Hz below knee: bit-identical (no dip); reduction 1.09 / 4.00 / 15.31 dB at 20/40/80% |
+| T07 | silence exact; steady tone 0.0000 dB; detail lift 0.66/1.33/2.65 dB at 25/50/100% (≤6.01) |
+| T09 | engine DECLIP (B1 22 kHz low tap) 28.88 dB @200 Hz, 25.19 dB @1 kHz; clean input bit-identical |
+| T10 | 1/7/31/64/257/513/irregular(0,1,7,…) vs 4096: ≤1.5e-14 double; float 0 |
+| T11 | 0 allocations in 400 process() calls (all modes, events, transitions, auditions); NaN/Inf/1e30/subnormal finite, contained (100 nonfinite counted), 6 s silence → ≤1e-6; state fuzz: 0/2000 bit flips and 0 truncations accepted, transactional |
+| T13 (own state) | normalized round trip ≤1e-12 all 93 parameters |
+
+Fixture defect found and fixed: T10 originally used lone continuous points (partition-dependent by VST3 design); now uses point pairs.
+Defect found and fixed: COMP thickness DC-blocker tail now cleared at exact idle (D07.2).
+
+**Provisional benchmark (Xeon 2.1 GHz container, contaminated by a concurrent build; not owner CPU):** neutral 345 µs mean / 512 block; case C (5 CLIP bands) p99 12.9 ms > 10.67 ms deadline. **Engine gate 3.1 not met — Phase 4 optimization required.**

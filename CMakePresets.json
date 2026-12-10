@@ -7,7 +7,7 @@
     { "name": "linux-debug", "inherits": "linux-release", "binaryDir": "${sourceDir}/build/linux-debug",
       "cacheVariables": { "CMAKE_BUILD_TYPE": "Debug" } },
     { "name": "linux-asan", "inherits": "linux-release", "binaryDir": "${sourceDir}/build/linux-asan",
-      "cacheVariables": { "CMAKE_BUILD_TYPE": "RelWithDebInfo", "MQ5_SANITIZE": "ON", "CMAKE_CXX_COMPILER": "clang++" } },
+      "cacheVariables": { "CMAKE_BUILD_TYPE": "RelWithDebInfo", "MQ5_SANITIZE": "ON", "CMAKE_CXX_COMPILER": "g++" } },
     { "name": "win-msvc-x64", "displayName": "Windows MSVC x64 (pinned toolchain, Phase 5)",
       "generator": "Visual Studio 17 2022", "architecture": "x64",
       "binaryDir": "${sourceDir}/build/win-msvc-x64",
