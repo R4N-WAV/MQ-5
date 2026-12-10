@@ -2,6 +2,7 @@
 // mq5_engine: the complete MQ-5 signal graph (D02) without any host, SDK or GUI.
 // All allocation happens in prepare(); process() is real-time safe.
 #include <array>
+#include <atomic>
 #include <cstdint>
 #include <vector>
 #include "dsp/clip_stage.h"
@@ -84,6 +85,14 @@ public:
     void markDiscontinuity() noexcept;
 
     const Meters& meters() const noexcept { return meters_; }
+
+    // ---- Analyzer post tap (D13): wait-free SPSC ring, written only while enabled (view visible).
+    // Captures the normal output before temporary audition. Never affects audio (T14).
+    void setAnalyzerTap(bool on) noexcept { tapOn_.store(on, std::memory_order_relaxed); }
+    /// Consumer (UI worker): copies up to maxFrames interleaved L/R floats; returns frames read.
+    int readAnalyzerTap(float* dst, int maxFrames) noexcept;
+    unsigned long long analyzerTapWrites() const noexcept { return tapWrites_.load(std::memory_order_relaxed); }
+    bool takeAnalyzerGap() noexcept { return tapGap_.exchange(false); }
     double rate() const noexcept { return F_; }
 
     // Diagnostics for tests (not part of the host API)
@@ -244,6 +253,12 @@ private:
     int xfLenR_{}, pumpXfMax_{};
     Meters meters_{};
     bool linearizedPrev_{false};
+    static constexpr int kTapFrames = 1 << 15;
+    std::vector<float> tap_;                       // kTapFrames * 2, allocated in prepare
+    std::atomic<uint32_t> tapW_{0}, tapR_{0};
+    std::atomic<bool> tapOn_{false}, tapGap_{false};
+    std::atomic<unsigned long long> tapWrites_{0};
+    static_assert(std::atomic<uint32_t>::is_always_lock_free, "lock-free cursor required");
     template <class T> friend struct EngineProcessHelper;
 };
 

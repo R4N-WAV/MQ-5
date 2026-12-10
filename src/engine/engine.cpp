@@ -63,6 +63,7 @@ bool Engine::prepare(const Config& cfg) {
         declipMonFifo_[c].assign(size_t(D_ - H_), 0.0);
         kDry_[c].setup(F_); kWet_[c].setup(F_);
     }
+    tap_.assign(size_t(kTapFrames) * 2, 0.0f);
     magP_ = dsp::magneticParams(R_);
     for (int k = 0; k < 128; ++k) wFreq_[size_t(k)] = 10.0 * std::pow(0.475 * F_ / 10.0, k / 127.0);
     opticA_ = dsp::OpticalCell::alphas(R_);
@@ -158,6 +159,18 @@ void Engine::setParamImmediate(uint32_t id, double normalized) noexcept {
 double Engine::paramNormalized(uint32_t id) const noexcept {
     const int i = paramIndex(id);
     return i < 0 ? 0.0 : targetNorm_[size_t(i)];
+}
+
+int Engine::readAnalyzerTap(float* dst, int maxFrames) noexcept {
+    if (tap_.empty()) return 0;
+    const uint32_t r = tapR_.load(std::memory_order_relaxed), w = tapW_.load(std::memory_order_acquire);
+    const int avail = int(std::min<uint32_t>(w - r, uint32_t(maxFrames)));
+    for (int k = 0; k < avail; ++k) {
+        const uint32_t i = (r + uint32_t(k)) & uint32_t(kTapFrames - 1);
+        dst[2 * k] = tap_[2 * i]; dst[2 * k + 1] = tap_[2 * i + 1];
+    }
+    tapR_.store(r + uint32_t(avail), std::memory_order_release);
+    return avail;
 }
 
 unsigned Engine::tail() const noexcept { return unsigned(D_) + unsigned(std::ceil(5.0 * F_)); }

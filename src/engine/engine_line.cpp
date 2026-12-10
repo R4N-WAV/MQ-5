@@ -266,13 +266,25 @@ void Engine::processHostSample(const double in[2], double out[2]) noexcept {
     // global bypass (5 ms, exact endpoints)
     bypassRamp_.set(bypassTarget_ >= 0.5);
     bypassW_ = bypassRamp_.tick();   // finite 5 ms raised cosine: exactly raw once complete
+    double post[2] = {0.0, 0.0};   // normal output before temporary audition (analyzer tap)
     for (int c = 0; c < nc; ++c) {
         double y = wet[c] * gAG * gOut;
+        double normal = y;
         if (audW_ > 0.0) y = (1.0 - audW_) * y + audW_ * mon[c] * gOut;
-        if (bypassW_ >= 1.0) y = rawD[c];
-        else if (bypassW_ > 0.0) y = (1.0 - bypassW_) * y + bypassW_ * rawD[c];
+        if (bypassW_ >= 1.0) { y = rawD[c]; normal = rawD[c]; }
+        else if (bypassW_ > 0.0) { y = (1.0 - bypassW_) * y + bypassW_ * rawD[c]; normal = (1.0 - bypassW_) * normal + bypassW_ * rawD[c]; }
         out[c] = y;
+        post[c] = normal;
         meters_.outPeak[c] = std::max(meters_.outPeak[c], std::fabs(y));
+    }
+    if (tapOn_.load(std::memory_order_relaxed)) {   // view-only side channel; drop (and flag a gap) when full
+        const uint32_t w = tapW_.load(std::memory_order_relaxed), r = tapR_.load(std::memory_order_acquire);
+        if (w - r < uint32_t(kTapFrames)) {
+            const uint32_t i = w & uint32_t(kTapFrames - 1);
+            tap_[2 * i] = float(post[0]); tap_[2 * i + 1] = float(nc == 2 ? post[1] : post[0]);
+            tapW_.store(w + 1, std::memory_order_release);
+            tapWrites_.fetch_add(1, std::memory_order_relaxed);
+        } else tapGap_.store(true, std::memory_order_relaxed);
     }
     if (nc == 1) out[1] = 0.0;
 }

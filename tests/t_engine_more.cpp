@@ -139,3 +139,26 @@ MQ5_TEST("T02", "bypass engaged mid-stream: exactly raw from D+240 samples (5 ms
     mq5test::note("max per-sample change across the bypass ramp %.4f (tone slope bound %.4f)", step, 0.5 * 2 * M_PI * 500 / F * 2.9);
     CHECK_LE(step, 0.5 * 2 * M_PI * 500 / F * 2.9);   // wet is +9 dB: slope up to ~2.8x the dry tone
 }
+
+MQ5_TEST("T14", "analyzer tap is view-only: output identical with tap on/off; hidden view produces no analyzer frames") {
+    const double F = 48000;
+    Buf in = sine(F, 440, 0.4, 48000);
+    auto a = makeEngine(F), b = makeEngine(F);
+    for (auto* e : {a.get(), b.get()}) { setPhys(*e, pid::band(3) + pid::Mode, 2); setPhys(*e, pid::band(3) + pid::CompExpand, -40); e->reset(); }
+    a->setAnalyzerTap(true);   // expanded editor
+    b->setAnalyzerTap(false);  // hidden / compact / closed
+    std::vector<float> sink(size_t(1) << 16);
+    long long frames = 0;
+    const auto oa = run(*a, in, {}, {512}, {}, false, [&](long long) { frames += a->readAnalyzerTap(sink.data(), 1 << 15); });
+    const auto ob = run(*b, in, {}, {512});
+    CHECK(maxAbsDiff(oa, ob) == 0.0);
+    CHECK(b->analyzerTapWrites() == 0ull);
+    mq5test::note("visible: %.0f frames delivered to the analyzer; hidden: %.0f writes", double(frames), double(b->analyzerTapWrites()));
+    CHECK(frames == 48000);
+    // a stalled consumer must not stall audio: no reads at all -> gap flagged, audio unchanged
+    auto c = makeEngine(F); setPhys(*c, pid::band(3) + pid::Mode, 2); setPhys(*c, pid::band(3) + pid::CompExpand, -40); c->reset();
+    c->setAnalyzerTap(true);
+    const auto oc = run(*c, in, {}, {512});
+    CHECK(maxAbsDiff(oc, ob) == 0.0);
+    CHECK(c->takeAnalyzerGap());
+}
