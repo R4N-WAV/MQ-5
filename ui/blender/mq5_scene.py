@@ -104,6 +104,20 @@ def finish_paint(name, base, kind):
     nt.links.new(bump.outputs["Normal"], b.inputs["Normal"])
     return m
 
+def screen_glass(name, base, rough, emit):
+    """Display glass. With emit > 0 the display lights the room (dark-studio look) but the camera still sees dark glass:
+    camera rays get the glass shader, every other ray gets the emission."""
+    m = principled(name, base, rough, spec=0.7)
+    if emit <= 0: return m
+    nt = m.node_tree; b = nt.nodes["Principled BSDF"]; out = nt.nodes["Material Output"]
+    em = nt.nodes.new("ShaderNodeEmission"); em.inputs["Color"].default_value = (*LIGHT.get("screen_color", (0.78, 0.84, 1.0)), 1.0)
+    em.inputs["Strength"].default_value = emit
+    lp = nt.nodes.new("ShaderNodeLightPath"); mix = nt.nodes.new("ShaderNodeMixShader")
+    nt.links.new(lp.outputs["Is Camera Ray"], mix.inputs["Fac"])
+    nt.links.new(em.outputs["Emission"], mix.inputs[1]); nt.links.new(b.outputs["BSDF"], mix.inputs[2])
+    nt.links.new(mix.outputs["Shader"], out.inputs["Surface"])
+    return m
+
 FINISHES = ("hammertone", "wrinkle", "satin", "anodised", "softtouch", "gloss", "glass")
 
 def brushed(name, base, rough, metal, aniso, coat):
@@ -203,11 +217,11 @@ def make_mats(P):
         "cap": brushed("cap", P["cap"], 0.22 if P["capmetal"] else 0.24, P["capmetal"], 0.5 if P["capmetal"] else 0.0, 0.0) if P["capmetal"] else resin("cap", P["cap"]),
         "index": principled("index", P.get("index", (0.86, 0.82, 0.70)), 0.35),
         "label": principled("label", P.get("label", (0.86, 0.82, 0.70)), 0.35),
-        "window": principled("window", P.get("window", (0.004, 0.004, 0.005)), 0.06, spec=0.6),
+        "window": screen_glass("window", P.get("window", (0.004, 0.004, 0.005)), 0.06, LIGHT.get("readouts", 0.0)),
         "button": resin("button", (0.03, 0.03, 0.033)),
         "screw": principled("screw", P["screw"], 0.3, 1.0),
         "bezel": principled("bezel", (0.006, 0.006, 0.007), 0.18),
-        "glass": principled("glass", P.get("glass", (0.003, 0.004, 0.006)), 0.04, spec=0.7),
+        "glass": screen_glass("glass", P.get("glass", (0.003, 0.004, 0.006)), 0.04, LIGHT.get("screen", 0.0)),
     }
 
 def build(palette, state, view, production=False):
@@ -297,7 +311,7 @@ def build(palette, state, view, production=False):
     camera(view)
 
 # Lighting levels (brightness studies override these through export_assets.py).
-LIGHT = dict(key=5.0e7, world=0.55, warm=(1.0, 1.0, 1.0))
+LIGHT = dict(key=5.0e7, world=0.55, warm=(1.0, 1.0, 1.0), studio=True, screen=0.0, readouts=0.0)
 VIEW = "AgX"   # display transform; "Standard" keeps colours clean and saturated (mood studies)
 
 def lights_and_world():
@@ -305,11 +319,26 @@ def lights_and_world():
     def area(name, loc, rot, size, sy, energy):
         l = bpy.data.lights.new(name, "AREA"); l.shape = "RECTANGLE"; l.size = size; l.size_y = sy; l.energy = energy; l.color = LIGHT["warm"]
         o = link(bpy.data.objects.new(name, l)); o.location = loc; o.rotation_euler = rot
-    area("key", (-300, H_HW + 700, 900), (math.radians(-40), math.radians(-25), 0), 900, 500, LIGHT["key"])
+    if LIGHT.get("studio", True):
+        area("key", (-300, H_HW + 700, 900), (math.radians(-40), math.radians(-25), 0), 900, 500, LIGHT["key"])
     # No overhead fill: with an orthographic camera on the panel normal it would mirror straight into
     # the lens off glossy finishes. Ambient comes from the dim world instead.
-    area("rim_r", (W + 400, H_HW / 2, 260), (0, math.radians(70), 0), 60, 900, 2.0e6)
-    area("rim_b", (W / 2, -350, 220), (math.radians(65), 0, 0), 1400, 40, 1.6e6)
+    if LIGHT.get("spill", 0.0) > 0:
+        # dark studio: the display's light spilling down over the controls (soft, cool, falls off downwards)
+        l = bpy.data.lights.new("spill", "AREA"); l.shape = "RECTANGLE"; l.size = 1048; l.size_y = 160
+        l.energy = LIGHT["spill"]; l.color = LIGHT.get("screen_color", (0.80, 0.86, 1.0))
+        o = link(bpy.data.objects.new("spill", l)); o.location = (W / 2, H_HW + 70, 240); o.rotation_euler = (math.radians(-58), 0, 0)
+        # the display glass must not mirror this light (it would show as a bright band): exclude it via light linking
+        scr = bpy.data.objects.get("screen")
+        if scr is not None:
+            coll = bpy.data.collections.new("spill_receivers")
+            coll.objects.link(scr)
+            o.light_linking.receiver_collection = coll
+            for co in coll.collection_objects:   # the collection holds only the display glass
+                co.light_linking.link_state = "EXCLUDE"
+    if LIGHT.get("studio", True):
+        area("rim_r", (W + 400, H_HW / 2, 260), (0, math.radians(70), 0), 60, 900, 2.0e6)
+        area("rim_b", (W / 2, -350, 220), (math.radians(65), 0, 0), 1400, 40, 1.6e6)
     world = bpy.data.worlds.new("w"); world.use_nodes = True
     world.node_tree.nodes["Background"].inputs["Color"].default_value = (0.03, 0.03, 0.035, 1)
     world.node_tree.nodes["Background"].inputs["Strength"].default_value = LIGHT["world"]
