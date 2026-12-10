@@ -229,28 +229,39 @@ int main(int argc, char** argv) {
     CHECK(saveBmp(ed, out + "/editor_bypass_on.bmp"), "editor renders with bypass lamp");
     at(420, 516); pump(50);
     CHECK(ctrl->getParamNormalized(4) < 0.5, "BYPASS button off");
-    // Settings overlay for band 2 (PUMP). Layout (design units): panel x 182..554, top 155 (above SETTINGS at 447);
-    // Rate row centre y 256 (7 pills from x 278, 260 wide); Attack knob centre (272, 361); power (491, 178); close (525, 178).
+    // Band bar for band 2 (PUMP), on the display. Layout in design units (absolute y = hardware y + 370):
+    // bar x 196..1004, y 230..316; Rate dropdown centre (544, 274), its menu opens upward with 24-unit rows from y 84;
+    // Attack knob centre (761, 274); power (352, 274); next band (322, 274); close (977, 274).
+    auto abs = [&](double yAbs) { return yAbs - 370; };
     at(368, 447); pump(250);
-    CHECK(saveBmp(ed, out + "/editor_overlay.bmp"), "settings overlay renders (editor_overlay.bmp)");
+    CHECK(saveBmp(ed, out + "/editor_overlay.bmp"), "band bar renders (editor_overlay.bmp)");
     const double a0 = ctrl->getParamNormalized(b2 + 22);
-    dragAt(272, 361, 0, -60);
+    dragAt(761, abs(274), 0, -60);
     pump(50);
-    CHECK(ctrl->getParamNormalized(b2 + 22) > a0 + 0.05, "overlay Attack knob drag (%.3f -> %.3f)", a0, ctrl->getParamNormalized(b2 + 22));
-    at(278 + 260.0 / 7 * 3.5, 256); pump(50);   // Rate pill 3 = 1/8
-    CHECK(std::lround(ctrl->getParamNormalized(b2 + 20) * 6) == 3, "overlay Rate pill sets 1/8");
-    at(491, 178); pump(50);
-    CHECK(ctrl->getParamNormalized(b2 + 6) >= 0.5, "overlay power button bypasses band 2");
-    at(491, 178); pump(50);
-    CHECK(ctrl->getParamNormalized(b2 + 6) < 0.5, "overlay power button re-enables band 2");
+    CHECK(ctrl->getParamNormalized(b2 + 22) > a0 + 0.05, "band bar Attack knob drag (%.3f -> %.3f)", a0, ctrl->getParamNormalized(b2 + 22));
+    at(544, abs(274)); pump(80);
+    CHECK(saveBmp(ed, out + "/editor_menu.bmp"), "Rate dropdown menu renders (editor_menu.bmp)");
+    at(560, abs(84 + 24 * 3 + 12)); pump(50);   // 1/8
+    CHECK(std::lround(ctrl->getParamNormalized(b2 + 20) * 6) == 3, "Rate dropdown menu sets 1/8");
+    at(352, abs(274)); pump(50);
+    CHECK(ctrl->getParamNormalized(b2 + 6) >= 0.5, "band power button bypasses band 2");
+    at(352, abs(274)); pump(50);
+    CHECK(ctrl->getParamNormalized(b2 + 6) < 0.5, "band power button re-enables band 2");
+    at(322, abs(274)); pump(80);   // next band -> band 3 (EQ): bar x 428..772, no knobs
+    { const double x0 = ctrl->getParamNormalized(b2 + 22); dragAt(761, abs(274), 0, -40);
+      CHECK(ctrl->getParamNormalized(b2 + 22) == x0, "next-band arrow switches the bar to band 3"); }
+    at(454, abs(274)); pump(80);   // band 3's prev arrow (x 442..466) -> back to band 2
+    { const double x0 = ctrl->getParamNormalized(b2 + 22); dragAt(761, abs(274), 0, 40);
+      CHECK(ctrl->getParamNormalized(b2 + 22) < x0, "prev-band arrow returns to band 2"); }
     SendMessageW(ed, WM_KEYDOWN, VK_ESCAPE, 0); pump(50);
     const double before = ctrl->getParamNormalized(b2 + 22);
-    dragAt(272, 361, 0, -60);   // overlay closed: no longer the Attack knob
-    CHECK(ctrl->getParamNormalized(b2 + 22) == before, "Esc closes the overlay");
+    dragAt(761, abs(274), 0, -60);   // bar closed: nothing there
+    CHECK(ctrl->getParamNormalized(b2 + 22) == before, "Esc closes the band bar");
     at(368, 447); pump(250);
-    at(525, 178); pump(50);
-    dragAt(272, 361, 0, -60);
-    CHECK(ctrl->getParamNormalized(b2 + 22) == before, "close button closes the overlay");
+    at(977, abs(274)); pump(50);
+    const double before2 = ctrl->getParamNormalized(b2 + 22);
+    dragAt(761, abs(274), 0, -60);
+    CHECK(ctrl->getParamNormalized(b2 + 22) == before2, "close button closes the band bar");
     // A/B: B starts as a copy of the initial sound; edits on A survive a round trip
     const double aGain = ctrl->getParamNormalized(b4 + 10);
     at(506, 516); pump(50);
