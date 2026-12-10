@@ -55,6 +55,43 @@ def resin(name, base):
     nt.links.new(noise.outputs["Fac"], rr.inputs["Value"]); nt.links.new(rr.outputs["Result"], b.inputs["Roughness"])
     return m
 
+def finish_paint(name, base, kind):
+    """Industrial paint finishes, in design units (1 unit = 1 px at 100 %).
+    hammertone: dimpled metallic-flake paint (broadcast and test gear); wrinkle: fine crinkle paint;
+    satin: plain satin enamel with a faint orange-peel."""
+    if kind == "hammertone":
+        m = principled(name, base, 0.40, metal=0.55, coat=0.15, spec=0.5)
+    elif kind == "wrinkle":
+        m = principled(name, base, 0.62, metal=0.0, coat=0.0, spec=0.4)
+    else:
+        m = principled(name, base, 0.42, metal=0.0, coat=0.2, spec=0.5)
+    nt = m.node_tree; b = nt.nodes["Principled BSDF"]
+    tc = nt.nodes.new("ShaderNodeTexCoord")
+    bump = nt.nodes.new("ShaderNodeBump")
+    if kind == "hammertone":
+        vo = nt.nodes.new("ShaderNodeTexVoronoi"); vo.inputs["Scale"].default_value = 0.12
+        if "Randomness" in vo.inputs: vo.inputs["Randomness"].default_value = 1.0
+        nz = nt.nodes.new("ShaderNodeTexNoise"); nz.inputs["Scale"].default_value = 0.05; nz.inputs["Detail"].default_value = 4
+        mixv = nt.nodes.new("ShaderNodeVectorMath"); mixv.operation = "ADD"
+        sc = nt.nodes.new("ShaderNodeVectorMath"); sc.operation = "SCALE"; sc.inputs["Scale"].default_value = 6.0
+        nt.links.new(tc.outputs["Object"], mixv.inputs[0]); nt.links.new(nz.outputs["Color"], sc.inputs[0])
+        nt.links.new(sc.outputs["Vector"], mixv.inputs[1]); nt.links.new(mixv.outputs["Vector"], vo.inputs["Vector"])
+        nt.links.new(vo.outputs["Distance"], bump.inputs["Height"]); bump.inputs["Strength"].default_value = 0.35
+        # slight tone variation between dimples, like real hammer paint
+        cr = nt.nodes.new("ShaderNodeMix"); cr.data_type = "RGBA"; cr.inputs["Factor"].default_value = 0.18
+        cr.inputs["A"].default_value = (*base, 1.0); cr.inputs["B"].default_value = (*(c * 1.35 for c in base), 1.0)
+        nt.links.new(vo.outputs["Distance"], cr.inputs["Factor"]); nt.links.new(cr.outputs["Result"], b.inputs["Base Color"])
+    elif kind == "wrinkle":
+        nz = nt.nodes.new("ShaderNodeTexNoise"); nz.inputs["Scale"].default_value = 1.6; nz.inputs["Detail"].default_value = 12
+        nt.links.new(tc.outputs["Object"], nz.inputs["Vector"]); nt.links.new(nz.outputs["Fac"], bump.inputs["Height"])
+        bump.inputs["Strength"].default_value = 0.25
+    else:
+        nz = nt.nodes.new("ShaderNodeTexNoise"); nz.inputs["Scale"].default_value = 0.6; nz.inputs["Detail"].default_value = 3
+        nt.links.new(tc.outputs["Object"], nz.inputs["Vector"]); nt.links.new(nz.outputs["Fac"], bump.inputs["Height"])
+        bump.inputs["Strength"].default_value = 0.04
+    nt.links.new(bump.outputs["Normal"], b.inputs["Normal"])
+    return m
+
 def brushed(name, base, rough, metal, aniso, coat):
     m = principled(name, base, rough, metal, coat, aniso)
     if aniso > 0:
@@ -144,7 +181,8 @@ def value_angle(v): return -135 + 270 * v
 # ------------------------------------------------------------------ scene
 def make_mats(P):
     return {
-        "panel": brushed("panel", P["panel"], P["rough"], P["metal"], P["aniso"], P["coat"]),
+        "panel": finish_paint("panel", P["panel"], P["finish"]) if P.get("finish") in ("hammertone", "wrinkle", "satin")
+                 else brushed("panel", P["panel"], P["rough"], P["metal"], P["aniso"], P["coat"]),
         "print": principled("print", P["print"], 0.45),
         "knob": resin("knob", P["knob"]),
         "cap": brushed("cap", P["cap"], 0.22 if P["capmetal"] else 0.24, P["capmetal"], 0.5 if P["capmetal"] else 0.0, 0.0) if P["capmetal"] else resin("cap", P["cap"]),
@@ -243,13 +281,13 @@ def build(palette, state, view, production=False):
     camera(view)
 
 # Lighting levels (brightness studies override these through export_assets.py).
-LIGHT = dict(key=5.0e7, world=0.55)
+LIGHT = dict(key=5.0e7, world=0.55, warm=(1.0, 1.0, 1.0))
 VIEW = "AgX"   # display transform; "Standard" keeps colours clean and saturated (mood studies)
 
 def lights_and_world():
     # lights: broad upper-left key + narrow rim cards (controlled rectangular highlights)
     def area(name, loc, rot, size, sy, energy):
-        l = bpy.data.lights.new(name, "AREA"); l.shape = "RECTANGLE"; l.size = size; l.size_y = sy; l.energy = energy
+        l = bpy.data.lights.new(name, "AREA"); l.shape = "RECTANGLE"; l.size = size; l.size_y = sy; l.energy = energy; l.color = LIGHT["warm"]
         o = link(bpy.data.objects.new(name, l)); o.location = loc; o.rotation_euler = rot
     area("key", (-300, H_HW + 700, 900), (math.radians(-40), math.radians(-25), 0), 900, 500, LIGHT["key"])
     # No overhead fill: with an orthographic camera on the panel normal it would mirror straight into
