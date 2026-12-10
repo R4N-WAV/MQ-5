@@ -169,9 +169,9 @@ if __name__ == "__main__":
         t = Image.open(r["exp_moving"]).convert("RGB"); analyzer(t, "moving"); readouts(t, "moving", 370)
         thumbs.append((p, t))
     # side-by-side comparison of the four directions
-    C = Image.new("RGB", (2 * 1200 + 60, 2 * 930 + 160), (18, 18, 20)); d = ImageDraw.Draw(C)
+    C = Image.new("RGB", (2 * 1200 + 60, 2 * 930 + 200), (18, 18, 20)); d = ImageDraw.Draw(C)
     d.text((30, 14), "MQ-5: four material directions (same camera and geometry). Please choose one.", font=F(28, True), fill=(235, 235, 235))
     for k, (p, t) in enumerate(thumbs):
-        x, y = 20 + (k % 2) * 1220, 70 + (k // 2) * 1010
+        x, y = 20 + (k % 2) * 1220, 70 + (k // 2) * 1020
         C.paste(t, (x, y)); d.text((x + 4, y + 934), f"{k + 1}. {p}", font=F(22, True), fill=(220, 220, 225))
     C.resize((C.width // 2, C.height // 2), Image.LANCZOS).save(f"{outdir}/MQ-5_palette_comparison.jpg", quality=90)
