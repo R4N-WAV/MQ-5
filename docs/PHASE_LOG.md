@@ -165,15 +165,22 @@ Verified statically (7-Zip listing): payload plug-in byte-identical to the relea
 Owner report: in FL Studio MQ-5 loaded on the master insert but showed only FL's wrapper bar.
 - **Root cause 1 (plug-in):** `Controller::createView` returned `nullptr`. FL Studio shows no generic parameter panel for
   VST3 plug-ins, so the window was empty; the default state is neutral by design, so nothing was audible either.
-  Fix: Win32/GDI editor `src/vst3/mq5_editor_win.cpp` (all 93 parameters, gestures via begin/perform/endEdit,
-  30 Hz host-change poll, `IPlugViewContentScaleSupport`). Screenshot: `docs/screenshots/editor_v0.1.1.png`.
+  Fix: editor `src/vst3/mq5_editor_win.cpp` built on the Phase 6 hardware scene, palette **midnight** (R4N decision,
+  Q2 resolved). `ui/blender/export_assets.py` (Blender 5.3.1 bpy) exports the production layers into `resource/ui/`:
+  background without moving parts (R = 1.25 px/unit; FAV and meters omitted), dial filmstrips 181 frames over 270°
+  (master D = 100 at 2×, Lanczos-downsampled per dial size, shadow catcher, feathered cells), mode selector ×4,
+  shape lever ×2. Embedded as RCDATA, decoded and rescaled with GDI+; readouts, lamps, live EQ display (view::eqResponse),
+  settings overlay, A/B/COPY, preset browser, SCALE and SPECTRUM drawn/handled live. All 93 parameters reachable.
+  Screenshots: `docs/screenshots/editor_v0.1.1*.png` (Wine). Audio spectrum not drawn yet (analyzer link to the editor).
 - **Root cause 2 (installer):** upgrades renamed the old install to `VST3\MQ-5.vst3.previous`, inside the recursively
   scanned VST3 folder (duplicate class ID). Fix: rollback copy in `Program Files\R4N\MQ-5\rollback`; stale `.previous` removed.
 - **Evidence:** `lab/tools/win_editor_test.cpp` (target `mq5_win_editor_test`, MinGW) loads the Windows DLL like a host.
   Wine 9.0 (wine64 + wine32, Xvfb, clean environment `env -i`; the earlier "Wine aborts" was caused by the inherited
   environment): 23/23 checks incl. audio (neutral in = out, +12 dB EQ → +12.00 dB), editor render, click/drag/toggle
-  gestures, 1.5× scale, reopen. Installer: v0.1.0 installed twice (reproduces `.previous`), v0.1.1 upgrade removes it and
-  keeps v0.1.0 (353003c1…) in rollback, installed DLL passes 23/23, silent uninstall clean.
+  gestures, 1.5× scale, reopen; with the rendered panel 39/39 (adds selector, AMOUNT-follows-mode, lever, overlay
+  slider/segments/Esc, A/B round trip, presets, SPECTRUM resize). Installer: v0.1.0 installed twice (reproduces
+  `.previous`), v0.1.1 upgrade removes it and keeps v0.1.0 (353003c1…) in rollback, installed DLL passes 39/39,
+  silent uninstall clean.
   Linux: CTest 16/16, validator 537/537, host test pass.
-- Installer `release/v0.1.1/MQ-5-0.1.1-win-x64-setup.exe`, SHA-256 `a41852aa73f188f80d7b2177be0fe623be682894249639dee4ca1b23f311f831`.
+- Installer `release/v0.1.1/MQ-5-0.1.1-win-x64-setup.exe`, SHA-256 `7dc923d5234e38cfed3ea821895a1eb1af8ca3523d20507e933ff8baa62be981`.
 - **Not done:** real Windows / FL Studio run (Wine is not Windows). Not code-signed.

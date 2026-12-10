@@ -10,7 +10,7 @@ Each item: the conflict, the evidence, and a recommendation. Independent work co
 2. *(Recommended if (1) fails)* Rate-dependent nesting that keeps the internal CLIP rate at ≥ 768 kHz (16×48k): 16F at 44.1/48k, 8F at 88.2/96k, 4F at 176.4/192k. Alias performance in absolute frequency is equivalent; PDC stays fixed for a given rate (re-prepare on rate change), and the CLIP pad would shrink at high rates. Requires an alias/IMD comparison at each rate before adoption.
 3. Ship an AVX2 (x86-64-v3) build with SSE2 fallback: bit-identical output, ~12–16 % faster in this test.
 
-## Q2 · Palette for the hardware renders (Phase 6, D14.3)
+## Q2 · Palette for the hardware renders (Phase 6, D14.3) — **resolved: midnight** (R4N, 2026-12-10)
 Four material directions are rendered with the same camera, geometry, lights and exposure (Blender 5.3.1):
 1. **midnight** — midnight enamel with warm ivory print
 2. **graphite** — graphite with silver machining (silver knob caps)

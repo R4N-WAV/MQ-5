@@ -15,3 +15,7 @@ Known defects in these studies (to fix in the chosen direction, not blocking the
   across the centre. That direction needs darker anodised print zones or a different light angle.
 - Labels and markings are Blender's built-in font; production typography is not chosen yet.
 - These are Blender renders, not host screenshots. Actual FL Studio screenshots at 100/125/150/200 % come after the choice (Windows).
+
+**Decision (R4N, 2026-12-10): midnight.** Production layers are exported with
+`ui/blender/export_assets.py <out-dir> --samples 48 --frames 181` (Blender 5.3.1 bpy) into `resource/ui/` and embedded
+in the Windows plug-in. FAV and the level meters are omitted from the production background.

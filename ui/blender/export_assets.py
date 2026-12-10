@@ -1,0 +1,153 @@
+"""Export the plug-in UI layers from the D14 Blender scene (palette chosen by R4N: midnight).
+
+    python export_assets.py <out-dir> [--samples 48] [--frames 181] [--only bg|knob|sel|lever]
+
+Produces in <out-dir>:
+  bg.png                 static hardware (expanded view, no dials/selectors/levers), RGB, scale R
+  knob_amt|frq|q|io.png  dial filmstrips (RGBA, frames stacked vertically, -135..+135 deg), scale R
+  sel.png                mode selector, 4 frames (EQ, PUMP, COMP, CLIP)
+  lever.png              shape toggle, 2 frames (SHELF up, pass filter down)
+  assets_meta.txt        "<name> <cell px> <frames>" per strip (cells are square, centred on the control)
+Sprites are rendered with the same lights and camera axis as the background, at the B3 position, over a
+shadow catcher so their shadows land on the panel when composited.
+"""
+import argparse, math, os, sys
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import bpy
+from PIL import Image, ImageChops
+import mq5_scene as S
+
+R = 1.25           # asset pixels per design unit
+MASTER = 2.0       # master dial strip resolution (downsampled to each dial size)
+PALETTE = "midnight"
+
+
+def setup_render(samples, transparent):
+    sc = bpy.context.scene
+    sc.render.engine = "CYCLES"; sc.cycles.device = "CPU"; sc.cycles.samples = samples
+    sc.cycles.use_denoising = True
+    sc.view_settings.view_transform = "AgX"; sc.view_settings.look = "None"
+    sc.render.film_transparent = transparent
+    sc.render.image_settings.file_format = "PNG"
+    sc.render.image_settings.color_mode = "RGBA" if transparent else "RGB"
+    sc.render.resolution_percentage = 100
+
+
+def render_to(path):
+    bpy.context.scene.render.filepath = path
+    bpy.ops.render.render(write_still=True)
+
+
+def sprite_scene(cx, cy, cell, res):
+    """Empty scene with shared lights, a shadow-catcher panel and an ortho camera framing (cx, cy)."""
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    mats = S.make_mats(S.PALETTES[PALETTE])
+    catcher = S.box("catcher", cx, cy, -6, 600, 600, 12, mats["panel"])
+    catcher.is_shadow_catcher = True
+    S.lights_and_world()
+    cam = bpy.data.cameras.new("cam"); cam.type = "ORTHO"; cam.ortho_scale = cell; cam.clip_end = 5000
+    co = S.link(bpy.data.objects.new("cam", cam)); co.location = (cx, cy, 1500)
+    sc = bpy.context.scene; sc.camera = co
+    sc.render.resolution_x = sc.render.resolution_y = res
+    return mats
+
+
+def rotor(name, D, cx, cy, mats, seed):
+    """Dial built at angle 0 and parented to an empty at its centre, so frames only rotate the empty."""
+    S.knob(name, D, cx, cy, 0.0, mats, seed)
+    piv = S.link(bpy.data.objects.new(name + "_pivot", None)); piv.location = (cx, cy, 0)
+    bpy.context.view_layer.update()
+    for o in list(bpy.data.objects):
+        if o.name.startswith(name + "_") and o is not piv:
+            o.parent = piv; o.matrix_parent_inverse = piv.matrix_world.inverted()
+    return piv
+
+
+def feather(img):
+    """Fade alpha to zero towards the cell edge (circular) so cast shadows never end in a hard square."""
+    w, h = img.size
+    mask = Image.new("L", (w, h))
+    px = mask.load()
+    for y in range(h):
+        for x in range(w):
+            r = math.hypot((x + 0.5) / w - 0.5, (y + 0.5) / h - 0.5) / 0.5
+            t = min(1.0, max(0.0, (1.0 - r) / 0.22))
+            px[x, y] = round(255 * t * t * (3 - 2 * t))
+    img.putalpha(ImageChops.multiply(img.getchannel("A"), mask))
+    return img
+
+
+def stack(paths, out, size=None, soft=False):
+    frames = [Image.open(p).convert("RGBA") for p in paths]
+    if size: frames = [f.resize((size, size), Image.LANCZOS) for f in frames]
+    if soft: frames = [feather(f) for f in frames]
+    w, h = frames[0].size
+    strip = Image.new("RGBA", (w, h * len(frames)))
+    for i, f in enumerate(frames): strip.paste(f, (0, i * h))
+    strip.save(out, optimize=True)
+    return w
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("out"); ap.add_argument("--samples", type=int, default=48)
+    ap.add_argument("--frames", type=int, default=181); ap.add_argument("--only", default="")
+    a = ap.parse_args(sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else sys.argv[1:])
+    out = os.path.abspath(a.out); tmp = os.path.join(out, "tmp"); os.makedirs(tmp, exist_ok=True)
+    meta = {}
+
+    if a.only in ("", "bg"):
+        S.build(PALETTE, "neutral", "expanded", production=True)
+        setup_render(a.samples, False)
+        sc = bpy.context.scene
+        sc.render.resolution_x = round(S.W * R); sc.render.resolution_y = round((S.H_HW + S.H_TOP) * R)
+        bpy.context.scene.camera.data.ortho_scale = S.W
+        render_to(os.path.join(out, "bg.png"))
+
+    # Dials: one master strip (D = 100) at the B3 amount position, downsampled per dial size.
+    CELL = 1.8  # cell edge in units of D (dial + tick-free margin for the shadow)
+    if a.only in ("", "knob"):
+        D = S.D_AMT; cx, cy = S.COLS[2], S.ycoord(S.ROW_AMT)
+        res = round(CELL * D * MASTER)
+        mats = sprite_scene(cx, cy, CELL * D, res); setup_render(a.samples, True)
+        piv = rotor("dial", D, cx, cy, mats, 102)
+        paths = []
+        for i in range(a.frames):
+            piv.rotation_euler = (0, 0, -math.radians(S.value_angle(i / (a.frames - 1))))
+            p = os.path.join(tmp, f"dial_{i:03d}.png"); render_to(p); paths.append(p)
+        for name, d in (("amt", S.D_AMT), ("frq", S.D_FRQ), ("q", S.D_Q), ("io", 40.0)):
+            px = round(CELL * d * R)
+            stack(paths, os.path.join(out, f"knob_{name}.png"), px, soft=True)
+            meta[f"knob_{name}"] = (px, a.frames)
+
+    if a.only in ("", "sel"):
+        D = 26.0; cx, cy = S.COLS[2], S.ycoord(S.ROW_SEL)
+        cell = 2.2 * D; res = round(cell * MASTER * 2)
+        mats = sprite_scene(cx, cy, cell, res); setup_render(a.samples, True)
+        piv = rotor("sel", D, cx, cy, mats, 402)
+        paths = []
+        for k, ang in enumerate((-60, -20, 20, 60)):
+            piv.rotation_euler = (0, 0, -math.radians(ang))
+            p = os.path.join(tmp, f"sel_{k}.png"); render_to(p); paths.append(p)
+        px = round(cell * R); stack(paths, os.path.join(out, "sel.png"), px, soft=True); meta["sel"] = (px, 4)
+
+    if a.only in ("", "lever"):
+        cx, cy = S.COLS[0] + 46, S.ycoord(S.ROW_SEL)
+        cell = 40.0; res = round(cell * MASTER * 2)
+        for band in ("b1", "b5"):
+            paths = []
+            for k, dy in enumerate((5, -5)):   # frame 0: SHELF (up), frame 1: pass filter (down)
+                mats = sprite_scene(cx, cy, cell, res); setup_render(a.samples, True)
+                S.box("lever", cx, cy + dy, 3, 10, 14, 6, mats["button"], bevel=2)
+                p = os.path.join(tmp, f"lever_{band}_{k}.png"); render_to(p); paths.append(p)
+            px = round(cell * R); stack(paths, os.path.join(out, f"lever_{band}.png"), px); meta["lever"] = (px, 2)
+            break   # both bands use the same lever; one strip is enough
+        os.replace(os.path.join(out, "lever_b1.png"), os.path.join(out, "lever.png"))
+
+    if meta:
+        with open(os.path.join(out, "assets_meta.txt"), "a") as f:
+            for k, (px, n) in meta.items(): f.write(f"{k} {px} {n}\n")
+
+
+if __name__ == "__main__":
+    main()

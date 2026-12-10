@@ -1,11 +1,10 @@
 #pragma once
-// MQ-5 editor (Windows): native Win32 child window, GDI-drawn controls bound to the controller's
-// parameters. Without an editor FL Studio shows only its wrapper bar, so the plug-in looked dead.
+// MQ-5 editor (Windows): the rendered "midnight" hardware panel (ui/blender, Q2 decision) composited with
+// GDI+ and bound to the controller's parameters. Without an editor FL Studio shows only its wrapper bar.
 #include "pluginterfaces/gui/iplugview.h"
 
-namespace Steinberg { namespace Vst { class EditController; } }
-
 namespace mq5vst {
+class Controller;
 /// Returns a new editor view (refcount 1) or nullptr on platforms without one.
-Steinberg::IPlugView* createEditorView(Steinberg::Vst::EditController* controller);
+Steinberg::IPlugView* createEditorView(Controller* controller);
 } // namespace mq5vst

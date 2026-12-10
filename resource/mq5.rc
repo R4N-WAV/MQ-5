@@ -26,3 +26,12 @@ BEGIN
         VALUE "Translation", 0x409, 1200
     END
 END
+
+// Interface images (ids: src/vst3/mq5_ui_resources.h). Rendered from ui/blender (midnight palette).
+201 RCDATA "ui/bg.png"
+202 RCDATA "ui/knob_amt.png"
+203 RCDATA "ui/knob_frq.png"
+204 RCDATA "ui/knob_q.png"
+205 RCDATA "ui/knob_io.png"
+206 RCDATA "ui/sel.png"
+207 RCDATA "ui/lever.png"

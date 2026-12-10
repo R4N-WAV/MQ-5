@@ -142,10 +142,8 @@ def scale_ticks(prefix, D, x, y, mat, n=11, bipolar=False):
 def value_angle(v): return -135 + 270 * v
 
 # ------------------------------------------------------------------ scene
-def build(palette, state, view):
-    bpy.ops.wm.read_factory_settings(use_empty=True)
-    P = PALETTES[palette]
-    mats = {
+def make_mats(P):
+    return {
         "panel": brushed("panel", P["panel"], P["rough"], P["metal"], P["aniso"], P["coat"]),
         "print": principled("print", P["print"], 0.45),
         "knob": resin("knob", P["knob"]),
@@ -157,6 +155,14 @@ def build(palette, state, view):
         "bezel": principled("bezel", (0.006, 0.006, 0.007), 0.18),
         "glass": principled("glass", (0.003, 0.004, 0.006), 0.04, spec=0.7),
     }
+
+def build(palette, state, view, production=False):
+    """production=True: plug-in background layer. Moving parts (dials, mode selectors, shape levers) are left
+    out and rendered as sprites by export_assets.py; FAV and level meters are omitted (not in the plug-in);
+    settings buttons carry a static label."""
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    P = PALETTES[palette]
+    mats = make_mats(P)
     # hardware plate (bottom section, y in [0, 560]) and top plate (analyzer bezel, y in [560, 930])
     box("hw_plate", W / 2, H_HW / 2, -6, W, H_HW, 12, mats["panel"], bevel=2.5)
     if view in ("expanded", "knob"):
@@ -179,9 +185,10 @@ def build(palette, state, view):
     modes = ["EQ", "EQ", "EQ", "EQ", "EQ"] if neutral else ["EQ", "PUMP", "COMP", "COMP", "EQ"]
     for i, cx in enumerate(COLS):
         b = f"b{i+1}"
-        knob(b + "_amt", D_AMT, cx, ycoord(ROW_AMT), value_angle(amt[i]), mats, 100 + i)
-        knob(b + "_frq", D_FRQ, cx, ycoord(ROW_FRQ), value_angle(frq[i]), mats, 200 + i)
-        knob(b + "_q", D_Q, cx, ycoord(ROW_Q), value_angle(qv[i]), mats, 300 + i)
+        if not production:
+            knob(b + "_amt", D_AMT, cx, ycoord(ROW_AMT), value_angle(amt[i]), mats, 100 + i)
+            knob(b + "_frq", D_FRQ, cx, ycoord(ROW_FRQ), value_angle(frq[i]), mats, 200 + i)
+            knob(b + "_q", D_Q, cx, ycoord(ROW_Q), value_angle(qv[i]), mats, 300 + i)
         scale_ticks(b + "_amt", D_AMT, cx, ycoord(ROW_AMT), mats["print"], 11, True)
         scale_ticks(b + "_frq", D_FRQ, cx, ycoord(ROW_FRQ), mats["print"], 11)
         scale_ticks(b + "_q", D_Q, cx, ycoord(ROW_Q), mats["print"], 9)
@@ -192,18 +199,20 @@ def build(palette, state, view):
         # mode selector (4-position lever) and, on B1/B5, shape toggle
         sel_angle = {"EQ": -60, "PUMP": -20, "COMP": 20, "CLIP": 60}[modes[i]]
         ox = cx - (26 if i in (0, 4) else 0)
-        knob(b + "_sel", 26, ox, ycoord(ROW_SEL), sel_angle, mats, 400 + i)
+        if not production:
+            knob(b + "_sel", 26, ox, ycoord(ROW_SEL), sel_angle, mats, 400 + i)
         for k, lab in enumerate(["EQ", "PUMP", "COMP", "CLIP"]):
             a = math.radians(-60 + 40 * k)
             text(f"{b}_ml{k}", lab, ox + 30 * math.sin(a) * 1.6, ycoord(ROW_SEL) + 22 * math.cos(a) - 2, 0.5, 7.0, mats["print"])
         if i in (0, 4):
-            tog = box(f"{b}_shape", cx + 46, ycoord(ROW_SEL) + (5 if neutral else -5), 3, 10, 14, 6, mats["button"], bevel=2)
+            if not production:
+                tog = box(f"{b}_shape", cx + 46, ycoord(ROW_SEL) + (5 if neutral else -5), 3, 10, 14, 6, mats["button"], bevel=2)
             box(f"{b}_shslot", cx + 46, ycoord(ROW_SEL), 0.2, 14, 28, 1, mats["window"], bevel=2)
             text(f"{b}_shl", "SHELF", cx + 46, ycoord(ROW_SEL) + 21, 0.5, 6.0, mats["print"])
             text(f"{b}_pal", "HP" if i == 0 else "LP", cx + 46, ycoord(ROW_SEL) - 21, 0.5, 6.0, mats["print"])
         # contextual settings button
         box(f"{b}_btn", cx, ycoord(ROW_BTN), 2.5, 128, 24, 5, mats["button"], bevel=3)
-        text(f"{b}_btnl", f"{modes[i]} SETTINGS", cx, ycoord(ROW_BTN), 5.2, 8.0, mats["index"])
+        text(f"{b}_btnl", "SETTINGS" if production else f"{modes[i]} SETTINGS", cx, ycoord(ROW_BTN), 5.2, 8.0, mats["index"])
         text(f"{b}_name", f"B{i+1}", cx - 74, ycoord(ROW_AMT) + 44, 0.5, 11.0, mats["print"], "LEFT")
     for row, lab in ((ROW_AMT, "AMOUNT"), (ROW_FRQ, "FREQUENCY"), (ROW_Q, "Q")):
         text(f"rowlab_{row}", lab, 40, ycoord(row), 0.5, 8.0, mats["print"])
@@ -211,19 +220,28 @@ def build(palette, state, view):
     gy = ycoord(ROW_GLOBAL)
     box("strip_line", W / 2, gy + 30, 0.3, W - 60, 1.0, 0.4, mats["print"])
     text("brand", "R4N  MQ-5", 34, gy, 0.5, 12, mats["print"], "LEFT")
-    knob("in_k", 40, 188, gy, value_angle(0.5), mats, 900); text("in_l", "INPUT", 188, gy - 28, 0.5, 7, mats["print"])
-    knob("out_k", 40, 252, gy, value_angle(0.5), mats, 901); text("out_l", "OUTPUT", 252, gy - 28, 0.5, 7, mats["print"])
+    if not production: knob("in_k", 40, 188, gy, value_angle(0.5), mats, 900)
+    text("in_l", "INPUT", 188, gy - 28, 0.5, 7, mats["print"])
+    if not production: knob("out_k", 40, 252, gy, value_angle(0.5), mats, 901)
+    text("out_l", "OUTPUT", 252, gy - 28, 0.5, 7, mats["print"])
     for k, (lab, x) in enumerate([("AUTO GAIN", 340), ("BYPASS", 420), ("A", 474), ("B", 506), ("COPY", 548)]):
         wbtn = 70 if len(lab) > 2 else 26
         box(f"gbtn{k}", x, gy, 2.5, wbtn if lab != "COPY" else 44, 22, 5, mats["button"], bevel=3)
         text(f"gbl{k}", lab, x, gy, 5.2, 7.5, mats["index"])
-    box("meter_in", 668, gy + 6, 0.2, 110, 9, 1, mats["window"], bevel=1); text("mil", "IN", 600, gy + 6, 0.5, 7, mats["print"])
-    box("meter_out", 668, gy - 7, 0.2, 110, 9, 1, mats["window"], bevel=1); text("mol", "OUT", 598, gy - 7, 0.5, 7, mats["print"])
+    if not production:
+      box("meter_in", 668, gy + 6, 0.2, 110, 9, 1, mats["window"], bevel=1); text("mil", "IN", 600, gy + 6, 0.5, 7, mats["print"])
+    if not production:
+      box("meter_out", 668, gy - 7, 0.2, 110, 9, 1, mats["window"], bevel=1); text("mol", "OUT", 598, gy - 7, 0.5, 7, mats["print"])
     box("preset_win", 840, gy, 0.2, 180, 22, 1, mats["window"], bevel=2); text("prl", "PRESET", 840, gy - 22, 0.5, 7, mats["print"])
     for k, (lab, x) in enumerate([("FAV", 958), ("SCALE", 1012), ("SPECTRUM", 1104)]):
+        if production and lab == "FAV": continue
         box(f"gbtn2{k}", x, gy, 2.5, 40 if lab == "FAV" else (52 if lab == "SCALE" else 92), 22, 5, mats["button"], bevel=3)
         text(f"gbl2{k}", lab, x, gy, 5.2, 7.5, mats["index"])
 
+    lights_and_world()
+    camera(view)
+
+def lights_and_world():
     # lights: broad upper-left key + narrow rim cards (controlled rectangular highlights)
     def area(name, loc, rot, size, sy, energy):
         l = bpy.data.lights.new(name, "AREA"); l.shape = "RECTANGLE"; l.size = size; l.size_y = sy; l.energy = energy
@@ -238,6 +256,7 @@ def build(palette, state, view):
     world.node_tree.nodes["Background"].inputs["Strength"].default_value = 0.55
     bpy.context.scene.world = world
 
+def camera(view):
     # orthographic camera along the panel normal
     cam = bpy.data.cameras.new("cam"); cam.type = "ORTHO"
     co = link(bpy.data.objects.new("cam", cam)); bpy.context.scene.camera = co

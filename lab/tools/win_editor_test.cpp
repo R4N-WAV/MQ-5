@@ -188,32 +188,84 @@ int main(int argc, char** argv) {
     pump(300);
     CHECK(saveBmp(ed, out + "/editor_default.bmp"), "editor renders (editor_default.bmp)");
 
-    // Band 2 -> PUMP (segment at x = 10+208+8+46, y = 96+34)
+    // Panel geometry in design units (ui/blender/mq5_scene.py); editor default = 0.75 px per unit.
+    double K = 0.75; double TOP = 370;
+    auto at = [&](double x, double yHw, int keys = 0, bool up = true) {
+        const LPARAM lp = MAKELPARAM(int(x * K), int((TOP + yHw) * K));
+        SendMessageW(ed, WM_LBUTTONDOWN, MK_LBUTTON | keys, lp); if (up) SendMessageW(ed, WM_LBUTTONUP, 0, lp);
+    };
+    auto dragAt = [&](double x, double yHw, double dx, double dy) {
+        SendMessageW(ed, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(int(x * K), int((TOP + yHw) * K)));
+        for (int s = 1; s <= 10; ++s)
+            SendMessageW(ed, WM_MOUSEMOVE, MK_LBUTTON, MAKELPARAM(int((x + dx * s / 10) * K), int((TOP + yHw + dy * s / 10) * K)));
+        SendMessageW(ed, WM_LBUTTONUP, 0, MAKELPARAM(int((x + dx) * K), int((TOP + yHw + dy) * K)));
+    };
+    CHECK(vr.getWidth() == 900 && vr.getHeight() == 698, "default size 900 x 698 (rendered panel at 75 %%)");
     const ParamID b2 = 1200;
+    // Band 2 mode selector label "PUMP" (-20 deg on the selector arc)
     handler.begins = handler.performs = handler.ends = 0;
-    click(ed, 10 + 208 + 8 + 46 + 20, 96 + 34 + 12, 1.0);
+    at(368 + 30 * std::sin(-20 * 3.14159265 / 180) * 1.6, 34 - (22 * std::cos(-20 * 3.14159265 / 180) - 2));
     pump(100);
-    CHECK(std::fabs(ctrl->getParamNormalized(b2 + 0) - 1.0 / 3.0) < 1e-9, "click PUMP segment sets band 2 mode (norm %.3f)", ctrl->getParamNormalized(b2 + 0));
+    CHECK(std::fabs(ctrl->getParamNormalized(b2 + 0) - 1.0 / 3.0) < 1e-9, "click PUMP on band 2 selector sets mode (norm %.3f)", ctrl->getParamNormalized(b2 + 0));
     CHECK(handler.begins == 1 && handler.performs == 1 && handler.ends == 1 && handler.lastId == b2, "host gets begin/perform/end for mode");
-    // Drag band 4 gain knob up (k1 row: y = 96+152, third cell x = 10+3*208+2+2*65)
+    // Band 2 amount dial now drives PUMP depth
+    dragAt(368, 121, 0, 50);
+    pump(50);
+    CHECK(ctrl->getParamNormalized(b2 + 11) < 0.45, "band 2 amount dial drives Pump Depth in PUMP mode (%.3f)", ctrl->getParamNormalized(b2 + 11));
+    // Band 4 amount dial (EQ gain) dragged up as one gesture
     const double g0 = ctrl->getParamNormalized(b4 + 10);
     handler.begins = handler.performs = handler.ends = 0;
-    drag(ed, 10 + 3 * 208 + 2 + 2 * 65 + 32, 96 + 152 + 40, -60, 1.0);
+    dragAt(832, 121, 0, -60);
     pump(100);
     const double g1 = ctrl->getParamNormalized(b4 + 10);
-    CHECK(g1 > g0 + 0.2, "drag raises band 4 EQ gain (%.3f -> %.3f)", g0, g1);
+    CHECK(g1 > g0 + 0.15, "drag raises band 4 EQ gain (%.3f -> %.3f)", g0, g1);
     CHECK(handler.begins == 1 && handler.ends == 1 && handler.performs >= 5, "drag is one gesture (%d/%d/%d)", handler.begins, handler.performs, handler.ends);
-    // Global bypass toggle (x 540..650, y 34..60)
-    click(ed, 560, 46, 1.0);
+    // Band 5 shape lever
+    at(1064 + 46, 34); pump(50);
+    CHECK(ctrl->getParamNormalized(1500 + 1) >= 0.5, "band 5 lever switches shape to pass filter");
+    // Global BYPASS button
+    at(420, 516); pump(50);
+    CHECK(ctrl->getParamNormalized(4) >= 0.5, "BYPASS button on");
+    CHECK(saveBmp(ed, out + "/editor_bypass_on.bmp"), "editor renders with bypass lamp");
+    at(420, 516); pump(50);
+    CHECK(ctrl->getParamNormalized(4) < 0.5, "BYPASS button off");
+    // Settings overlay for band 2 (PUMP): Attack slider at overlay row 5
+    at(368, 447); pump(80);
+    CHECK(saveBmp(ed, out + "/editor_overlay.bmp"), "settings overlay renders (editor_overlay.bmp)");
+    const double a0 = ctrl->getParamNormalized(b2 + 22);
+    dragAt(203 + 96 + 40, 230 + 11, 60, 0);
     pump(50);
-    CHECK(ctrl->getParamNormalized(4) >= 0.5, "bypass toggle on");
-    click(ed, 560, 46, 1.0);
-    pump(50);
-    CHECK(ctrl->getParamNormalized(4) < 0.5, "bypass toggle off");
-    // Host-side automation reflected (set band 1 freq from "host")
+    CHECK(ctrl->getParamNormalized(b2 + 22) > a0 + 0.05, "overlay Attack slider drag (%.3f -> %.3f)", a0, ctrl->getParamNormalized(b2 + 22));
+    at(203 + 96 + 220.0 * 3 / 7 + 5, 170 + 11); pump(50);   // Rate segment 3 = 1/8
+    CHECK(std::lround(ctrl->getParamNormalized(b2 + 20) * 6) == 3, "overlay Rate segment sets 1/8");
+    SendMessageW(ed, WM_KEYDOWN, VK_ESCAPE, 0); pump(50);
+    const double before = ctrl->getParamNormalized(b2 + 22);
+    dragAt(203 + 96 + 40, 230 + 11, 60, 0);   // overlay closed: this lands on the band panel, not the slider
+    CHECK(ctrl->getParamNormalized(b2 + 22) == before, "Esc closes the overlay");
+    // A/B: B starts as a copy of the initial sound; edits on A survive a round trip
+    const double aGain = ctrl->getParamNormalized(b4 + 10);
+    at(506, 516); pump(50);
+    CHECK(std::fabs(ctrl->getParamNormalized(b4 + 10) - 0.5) < 1e-9, "B recalls its own sound (band 4 gain %.3f)", ctrl->getParamNormalized(b4 + 10));
+    at(474, 516); pump(50);
+    CHECK(std::fabs(ctrl->getParamNormalized(b4 + 10) - aGain) < 1e-12, "A restores the edited sound");
+    // Preset next
+    at(880, 516); pump(50);
+    CHECK(std::fabs(ctrl->getParamNormalized(b4 + 10) - aGain) > 1e-6 || ctrl->getParamNormalized(b2) != 1.0 / 3.0, "preset > loads factory preset 1");
+    // Host-side automation reflected
     ctrl->setParamNormalized(1100 + 2, 0.8);
     pump(150);
     CHECK(saveBmp(ed, out + "/editor_edited.bmp"), "editor renders after edits (editor_edited.bmp)");
+    // SPECTRUM button hides the display section (resize through IPlugFrame)
+    const int r0 = frame.resizes;
+    at(1104, 516); pump(150);
+    RECT cc; GetClientRect(ed, &cc);
+    CHECK(cc.right == 900 && cc.bottom == 420 && frame.resizes == r0 + 1, "SPECTRUM off: compact 900 x 420 (%ld x %ld)", cc.right, cc.bottom);
+    TOP = 0;
+    CHECK(saveBmp(ed, out + "/editor_compact.bmp"), "compact view renders");
+    at(1104, 516); pump(150);
+    TOP = 370;
+    GetClientRect(ed, &cc);
+    CHECK(cc.bottom == 698, "SPECTRUM on again");
 
     // Content scale 1.5
     IPlugViewContentScaleSupport* scale = nullptr;
@@ -223,10 +275,10 @@ int main(int argc, char** argv) {
         scale->setContentScaleFactor(1.5f);
         pump(200);
         RECT cr; GetClientRect(ed, &cr);
-        CHECK(cr.right == LONG(std::lround(vr.getWidth() * 1.5)) && frame.resizes >= 1, "1.5x scale resizes editor to %ld x %ld", cr.right, cr.bottom);
-        // Same knob drag in scaled coords still hits band 4 gain
+        CHECK(cr.right == 1350 && cr.bottom == 1046, "1.5x scale resizes editor to %ld x %ld", cr.right, cr.bottom);
+        K = 0.75 * 1.5;
         const double s0 = ctrl->getParamNormalized(b4 + 10);
-        drag(ed, 10 + 3 * 208 + 2 + 2 * 65 + 32, 96 + 152 + 40, 30, 1.5);
+        dragAt(832, 121, 0, 30);
         CHECK(ctrl->getParamNormalized(b4 + 10) < s0, "hit testing tracks scale");
         CHECK(saveBmp(ed, out + "/editor_scale150.bmp"), "scaled editor renders (editor_scale150.bmp)");
         scale->release();
