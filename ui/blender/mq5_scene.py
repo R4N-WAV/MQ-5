@@ -8,7 +8,7 @@ Units: 1 Blender unit = 1 logical px at 100 % (orthographic camera along the pan
 Every palette uses the same camera, geometry, lights and exposure; only materials change.
 No third-party artwork; the CL-1B crop (R2) informed knob proportions only.
 """
-import argparse, math, random, sys
+import argparse, math, os, random, sys
 import bpy, bmesh
 from mathutils import Vector
 
@@ -16,6 +16,35 @@ W, H_HW, H_TOP = 1200.0, 560.0, 370.0
 COLS = [136, 368, 600, 832, 1064]
 ROW_SEL, ROW_AMT, ROW_FRQ, ROW_Q, ROW_BTN, ROW_GLOBAL = 34, 121, 253, 369, 447, 516
 D_AMT, D_FRQ, D_Q = 100.0, 86.0, 78.0
+ROW_NAME, STRIP_LINE_OFF, IO_X = None, 30, (188, 252)   # D14: band names sit beside the Amount dial
+LEVER_DX = 46
+STRIP_BTNS = [("AUTO GAIN", 340, 70), ("BYPASS", 420, 70), ("A", 474, 26), ("B", 506, 26), ("COPY", 548, 44)]
+
+def set_layout(name):
+    """D14: the original 560-unit hardware section.
+    airy: re-spaced for numbered dial scales with breathing room. Columns move inward to leave a label gutter;
+    every row is derived from clearances: scale outer extent (dial radius + 21 label radius + ~6 text) and at least
+    16-18 units of clear space to the next element. Hardware section 680 units (expanded panel 1050)."""
+    global H_HW, COLS, ROW_SEL, ROW_AMT, ROW_FRQ, ROW_Q, ROW_BTN, ROW_GLOBAL, ROW_NAME, STRIP_LINE_OFF, IO_X, LEVER_DX, STRIP_BTNS
+    if name == "airy":
+        H_HW = 680.0
+        COLS = [168, 384, 600, 816, 1032]          # 216 apart; Amount scale reaches 82 either side: 52 clear between
+        ROW_NAME = 16                               # band name centred above the selector
+        ROW_SEL = 60                                # selector + mode labels: 36..73
+        ROW_AMT = 172                               # scale 95..243 (incl. end words)
+        ROW_FRQ = 332                               # scale 262..384
+        ROW_Q = 468                                 # scale 402..516
+        ROW_BTN = 550                               # button 538..562
+        ROW_GLOBAL = 626                            # strip line at 590; trims and labels to 660
+        STRIP_LINE_OFF, IO_X = 44, (188, 268)         # line at 582; trims 80 apart (scales 16 clear)
+        LEVER_DX = 54                                 # shape lever clear of the CLIP mode label
+        STRIP_BTNS = [("AUTO GAIN", 356, 70), ("BYPASS", 444, 70), ("A", 500, 26), ("B", 536, 26), ("COPY", 584, 44)]
+    else:
+        H_HW, COLS = 560.0, [136, 368, 600, 832, 1064]
+        ROW_SEL, ROW_AMT, ROW_FRQ, ROW_Q, ROW_BTN, ROW_GLOBAL = 34, 121, 253, 369, 447, 516
+        ROW_NAME, STRIP_LINE_OFF, IO_X = None, 30, (188, 252)
+        LEVER_DX = 46
+        STRIP_BTNS = [("AUTO GAIN", 340, 70), ("BYPASS", 420, 70), ("A", 474, 26), ("B", 506, 26), ("COPY", 548, 44)]
 
 PALETTES = {
     # panel base, panel roughness, metallic, print colour, knob body, cap insert, cap metallic, anisotropic
@@ -124,7 +153,7 @@ def screen_glass(name, base, rough, emit):
 DISPLAY = dict(type="flat")
 # Scene options. ticks/readouts False: no printed dial scales and no readout windows (the plug-in draws numbered scales).
 # state: optional dict(amt, frq, q, modes) overriding the dial positions and band modes of the "moving" state.
-SCENE = dict(ticks=True, readouts=True, rowlab_x=40, state=None)
+SCENE = dict(ticks=True, readouts=True, rowlab_x=40, state=None, detail=False, strip_minimal=False)
 
 def rounded_pts(cx, cy, w, h, r, n=10):
     pts = []
@@ -256,6 +285,161 @@ def scale_ticks(prefix, D, x, y, mat, n=11, bipolar=False):
 def value_angle(v): return -135 + 270 * v
 
 # ------------------------------------------------------------------ scene
+# ------------------------------------------------------------------ manufacturing imperfections
+# Layered micro-detail added on top of a material (SCENE["detail"]): fine surface grain, sparse micro-scratches in
+# three directions, dust specks, faint fingerprint/handling smudges (roughness only), worn edges (convex edges found
+# with an inside-AO probe) and, for printed ink, uneven ink density. Units are design units (1 = 0.4 mm on a 48 cm
+# panel), so most features are sub-millimetre. coord "world" keeps every part unique; "object" lets the detail turn
+# with a rotating dial sprite.
+def _sock(n, name, out=False):
+    socks = n.outputs if out else n.inputs
+    for sk in socks:
+        if sk.name == name and getattr(sk, "enabled", True): return sk
+    return socks[name]
+
+def _feed(nt, sock):
+    if sock.is_linked: return sock.links[0].from_socket
+    if sock.type == "RGBA":
+        n = nt.nodes.new("ShaderNodeRGB"); n.outputs[0].default_value = sock.default_value; return n.outputs[0]
+    n = nt.nodes.new("ShaderNodeValue"); n.outputs[0].default_value = sock.default_value; return n.outputs[0]
+
+def _math(nt, op, a, b=None, clamp=False):
+    n = nt.nodes.new("ShaderNodeMath"); n.operation = op; n.use_clamp = clamp
+    for i, v in enumerate((a, b)):
+        if v is None: continue
+        if isinstance(v, (int, float)): n.inputs[i].default_value = v
+        else: nt.links.new(v, n.inputs[i])
+    return n.outputs[0]
+
+def _range(nt, v, f0, f1, t0=0.0, t1=1.0):
+    n = nt.nodes.new("ShaderNodeMapRange"); n.clamp = True
+    nt.links.new(v, _sock(n, "Value"))
+    _sock(n, "From Min").default_value = f0; _sock(n, "From Max").default_value = f1
+    _sock(n, "To Min").default_value = t0; _sock(n, "To Max").default_value = t1
+    return _sock(n, "Result", out=True)
+
+def _mixc(nt, fac, a, b):
+    n = nt.nodes.new("ShaderNodeMix"); n.data_type = "RGBA"; n.clamp_factor = True
+    fs = [sk for sk in n.inputs if sk.name == "Factor"][0]
+    A = [sk for sk in n.inputs if sk.name == "A" and sk.type == "RGBA"][0]; Bk = [sk for sk in n.inputs if sk.name == "B" and sk.type == "RGBA"][0]
+    nt.links.new(fac, fs)
+    for sk, v in ((A, a), (Bk, b)):
+        if isinstance(v, tuple): sk.default_value = (*v[:3], 1.0)
+        else: nt.links.new(v, sk)
+    return [sk for sk in n.outputs if sk.type == "RGBA"][0]
+
+def _noise(nt, co, scale, detail=2.0, offset=(0.0, 0.0, 0.0)):
+    mp = nt.nodes.new("ShaderNodeMapping"); mp.inputs["Location"].default_value = offset
+    nt.links.new(co, mp.inputs["Vector"])
+    nz = nt.nodes.new("ShaderNodeTexNoise"); nz.inputs["Scale"].default_value = scale; nz.inputs["Detail"].default_value = detail
+    nt.links.new(mp.outputs["Vector"], nz.inputs["Vector"])
+    return nz.outputs["Fac"]
+
+MAPS_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "maps")
+_MAP_CACHE = {}
+
+def _map(nt, co, name, seed, tile=400.0):
+    img = _MAP_CACHE.get(name)
+    if img is None or img.name not in bpy.data.images:
+        img = bpy.data.images.load(os.path.join(MAPS_DIR, name + ".png"), check_existing=True)
+        img.colorspace_settings.name = "Non-Color"; _MAP_CACHE[name] = img
+    mp = nt.nodes.new("ShaderNodeMapping")
+    mp.inputs["Scale"].default_value = (1.0 / tile, 1.0 / tile, 1.0 / tile)
+    mp.inputs["Rotation"].default_value = (0.0, 0.0, seed * 2.399)          # golden-angle spread between materials
+    mp.inputs["Location"].default_value = (seed * 0.618 % 1.0, seed * 0.382 % 1.0, 0.0)
+    nt.links.new(co, mp.inputs["Vector"])
+    tx = nt.nodes.new("ShaderNodeTexImage"); tx.image = img; tx.extension = "REPEAT"; tx.interpolation = "Linear"
+    nt.links.new(mp.outputs["Vector"], tx.inputs["Vector"])
+    return tx.outputs["Color"]
+
+def add_imperfections(m, amount=1.0, edge=None, edge_amt=0.0, scratch=None, scratch_amt=0.0, ink=False, glass=False,
+                      coord="world", seed=0.0, bump=0.03):
+    nt = m.node_tree; b = nt.nodes["Principled BSDF"]
+    if coord == "world":
+        co = _sock(nt.nodes.new("ShaderNodeNewGeometry"), "Position", out=True)
+    else:
+        co = nt.nodes.new("ShaderNodeTexCoord").outputs["Object"]
+    off = (seed * 37.1, seed * 11.7, seed * 5.3)
+    # micro-scratches, dust and lint, fingerprints: tileable maps from imperfection_maps.py (400 units per tile),
+    # sampled in world space with a per-material rotation/offset so no two surfaces repeat the same pattern
+    sc_mask = _map(nt, co, "scratches", seed)
+    dust = _map(nt, co, "dust", seed + 0.37)
+    prints = _map(nt, co, "smudge", seed + 0.71)
+    # handling smudges (roughness only) and fine grain
+    smudge = _math(nt, "MAXIMUM", _range(nt, _noise(nt, co, 0.012, 3.0, (off[0], off[1], 3.0)), 0.40, 0.72, 0.0, 0.5), prints)
+    grain = _noise(nt, co, 7.0, 8.0, off)
+    # worn convex edges: an inside-AO probe sees less "room" near edges
+    edge_mask = None
+    if edge is not None and edge_amt > 0:
+        ao = nt.nodes.new("ShaderNodeAmbientOcclusion"); ao.inside = True; ao.only_local = True
+        ao.inputs["Distance"].default_value = 1.2
+        edge_mask = _range(nt, _sock(ao, "AO", out=True), 0.75, 0.98, 1.0, 0.0)
+    # colour
+    col = _feed(nt, b.inputs["Base Color"])
+    if ink:   # uneven screen-print ink density
+        dens = _range(nt, _noise(nt, co, 2.2, 4.0, off), 0.3, 0.7, 0.82, 1.0)
+        cm = nt.nodes.new("ShaderNodeVectorMath"); cm.operation = "SCALE"
+        nt.links.new(col, cm.inputs[0]); nt.links.new(dens, _sock(cm, "Scale"))
+        col = cm.outputs["Vector"]
+    if edge_mask is not None: col = _mixc(nt, _math(nt, "MULTIPLY", edge_mask, edge_amt * amount), col, edge)
+    if scratch is not None and scratch_amt > 0: col = _mixc(nt, _math(nt, "MULTIPLY", sc_mask, scratch_amt * amount), col, scratch)
+    col = _mixc(nt, _math(nt, "MULTIPLY", dust, 0.75 * amount), col, (0.10, 0.10, 0.10) if not glass else (0.05, 0.05, 0.05))
+    nt.links.new(col, b.inputs["Base Color"])
+    # roughness
+    r = _feed(nt, b.inputs["Roughness"])
+    r = _math(nt, "ADD", r, _math(nt, "MULTIPLY", smudge, (0.16 if glass else 0.10) * amount))
+    r = _math(nt, "ADD", r, _math(nt, "MULTIPLY", dust, 0.35 * amount))
+    r = _math(nt, "SUBTRACT", r, _math(nt, "MULTIPLY", sc_mask, 0.18 * amount), clamp=True)
+    nt.links.new(r, b.inputs["Roughness"])
+    # normal: grain, scratch grooves, dust grains, chained onto any existing bump
+    h = _math(nt, "ADD", _math(nt, "MULTIPLY", grain, 0.35), _math(nt, "MULTIPLY", sc_mask, -0.6))
+    h = _math(nt, "ADD", h, _math(nt, "MULTIPLY", dust, 0.4))
+    bm = nt.nodes.new("ShaderNodeBump"); bm.inputs["Strength"].default_value = bump * amount
+    nt.links.new(h, bm.inputs["Height"])
+    if b.inputs["Normal"].is_linked: nt.links.new(b.inputs["Normal"].links[0].from_socket, bm.inputs["Normal"])
+    nt.links.new(bm.outputs["Normal"], b.inputs["Normal"])
+    return m
+
+def detail_mats(mats):
+    """Apply manufacturing imperfections to a material set (anodised panel, moulded knobs, screen print, glass...)."""
+    add_imperfections(mats["panel"], 1.8, edge=(0.22, 0.22, 0.23), edge_amt=0.55, scratch=(0.20, 0.20, 0.21), scratch_amt=0.6, seed=1.0, bump=0.05)
+    add_imperfections(mats["knob"], 0.8, edge=(0.10, 0.10, 0.10), edge_amt=0.35, coord="object", seed=2.0, bump=0.02)
+    add_imperfections(mats["cap"], 0.7, coord="object", seed=3.0, bump=0.015)
+    add_imperfections(mats["print"], 0.6, ink=True, seed=4.0, bump=0.01)
+    add_imperfections(mats["label"], 0.6, ink=True, seed=5.0, bump=0.01)
+    add_imperfections(mats["index"], 0.5, ink=True, coord="object", seed=6.0, bump=0.01)
+    add_imperfections(mats["button"], 0.9, edge=(0.09, 0.09, 0.095), edge_amt=0.4, seed=7.0)
+    add_imperfections(mats["bezel"], 0.9, edge=(0.12, 0.12, 0.125), edge_amt=0.5, scratch=(0.10, 0.10, 0.10), scratch_amt=0.4, seed=8.0)
+    add_imperfections(mats["glass"], 0.7, glass=True, seed=9.0, bump=0.004)
+    return mats
+
+def screw_material(name):
+    """Stainless steel as on rack hardware: slightly satin, worn brighter on the dome's edge, tool marks in the recess."""
+    m = principled(name, (0.50, 0.50, 0.51), 0.30, metal=1.0)
+    return add_imperfections(m, 1.0, edge=(0.72, 0.72, 0.73), edge_amt=0.5, scratch=(0.80, 0.80, 0.81), scratch_amt=0.9, seed=11.0, bump=0.05)
+
+def screw(name, x, y, mat, seed):
+    """Pan-head Phillips screw: domed head (r 5, h 1.9) with a cut cross recess at a random angle, seated slightly."""
+    rnd = random.Random(seed)
+    bm = bmesh.new()
+    bmesh.ops.create_uvsphere(bm, u_segments=64, v_segments=32, radius=1.0)
+    bmesh.ops.delete(bm, geom=[v for v in bm.verts if v.co.z < -0.02], context="VERTS")
+    for v in bm.verts: v.co = Vector((v.co.x * 5.2, v.co.y * 5.2, max(v.co.z, 0.0) ** 0.8 * 1.7))
+    bmesh.ops.holes_fill(bm, edges=[e for e in bm.edges if e.is_boundary], sides=0)   # closed solid for the boolean
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)                                 # outward normals, or the cut eats the head
+    head = mesh_obj(name, bm, mat); head.location = (x, y, -0.15)
+    for poly in head.data.polygons: poly.use_smooth = True
+    cb = bmesh.new()
+    for (sx, sy) in ((4.2, 0.85), (0.85, 4.2)):   # Phillips recess about half the head diameter
+        r = bmesh.ops.create_cube(cb, size=1.0)
+        for v in r["verts"]: v.co = Vector((v.co.x * sx, v.co.y * sy, v.co.z * 3.0 + 1.9))
+    cut = bpy.data.objects.new(name + "_recess", bpy.data.meshes.new(name + "_recess")); cb.to_mesh(cut.data); cb.free()
+    link(cut); cut.location = (x, y, -0.15); cut.rotation_euler = (0, 0, math.radians(rnd.uniform(0, 180)))
+    cut.hide_render = True; cut.hide_viewport = True
+    mod = head.modifiers.new("recess", "BOOLEAN"); mod.operation = "DIFFERENCE"; mod.object = cut; mod.solver = "EXACT"
+    mod.use_self = True; mod.use_hole_tolerant = True   # the cross is two overlapping bars: without these the cut eats the head
+    return head
+
 def make_mats(P):
     return {
         "panel": finish_paint("panel", P["panel"], P["finish"]) if P.get("finish") in FINISHES
@@ -280,6 +464,12 @@ def build(palette, state, view, production=False):
     bpy.ops.wm.read_factory_settings(use_empty=True)
     P = PALETTES[palette]
     mats = make_mats(P)
+    if SCENE.get("detail"):
+        detail_mats(mats)
+        mats["screw"] = screw_material("screw_bo")
+    def fixing(name, x, y):
+        if SCENE.get("detail"): screw(name, x, y, mats["screw"], sum(ord(c) * (i + 1) for i, c in enumerate(name)))
+        else: cylinder(name, 4.5, 1.5, 24, mats["screw"], x, y, 0, bevel=0.6)
     # hardware plate (bottom section, y in [0, 560]) and top plate (analyzer bezel, y in [560, 930])
     box("hw_plate", W / 2, H_HW / 2, -6, W, H_HW, 12, mats["panel"], bevel=2.5)
     if view in ("expanded", "knob"):
@@ -293,10 +483,10 @@ def build(palette, state, view, production=False):
             analog_display(gx0, gy0, gw, gh, mats)
         for sx in (14, W - 14):
             for sy in (H_HW + 14, H_HW + H_TOP - 14):
-                cylinder(f"screw_{sx}_{sy}", 4.5, 1.5, 24, mats["screw"], sx, sy, 0, bevel=0.6)
+                fixing(f"screw_{sx}_{sy}", sx, sy)
     for sx in (14, W - 14):
         for sy in (14, H_HW - 14):
-            cylinder(f"hscrew_{sx}_{sy}", 4.5, 1.5, 24, mats["screw"], sx, sy, 0, bevel=0.6)
+            fixing(f"hscrew_{sx}_{sy}", sx, sy)
 
     # knob angles: neutral = bipolar centre / defaults; moving = active creative settings
     neutral = state == "neutral"
@@ -329,35 +519,35 @@ def build(palette, state, view, production=False):
             text(f"{b}_ml{k}", lab, ox + 30 * math.sin(a) * 1.6, ycoord(ROW_SEL) + 22 * math.cos(a) - 2, 0.5, 7.0, mats["print"])
         if i in (0, 4):
             if not production:
-                tog = box(f"{b}_shape", cx + 46, ycoord(ROW_SEL) + (5 if neutral else -5), 3, 10, 14, 6, mats["button"], bevel=2)
-            box(f"{b}_shslot", cx + 46, ycoord(ROW_SEL), 0.2, 14, 28, 1, mats["window"], bevel=2)
-            text(f"{b}_shl", "SHELF", cx + 46, ycoord(ROW_SEL) + 21, 0.5, 6.0, mats["print"])
-            text(f"{b}_pal", "HP" if i == 0 else "LP", cx + 46, ycoord(ROW_SEL) - 21, 0.5, 6.0, mats["print"])
+                tog = box(f"{b}_shape", cx + LEVER_DX, ycoord(ROW_SEL) + (5 if neutral else -5), 3, 10, 14, 6, mats["button"], bevel=2)
+            box(f"{b}_shslot", cx + LEVER_DX, ycoord(ROW_SEL), 0.2, 14, 28, 1, mats["window"], bevel=2)
+            text(f"{b}_shl", "SHELF", cx + LEVER_DX, ycoord(ROW_SEL) + 21, 0.5, 6.0, mats["print"])
+            text(f"{b}_pal", "HP" if i == 0 else "LP", cx + LEVER_DX, ycoord(ROW_SEL) - 21, 0.5, 6.0, mats["print"])
         # contextual settings button
         box(f"{b}_btn", cx, ycoord(ROW_BTN), 2.5, 128, 24, 5, mats["button"], bevel=3)
         text(f"{b}_btnl", "SETTINGS" if production else f"{modes[i]} SETTINGS", cx, ycoord(ROW_BTN), 5.2, 8.0, mats["label"])
-        text(f"{b}_name", f"B{i+1}", cx - 74, ycoord(ROW_AMT) + 44, 0.5, 11.0, mats["print"], "LEFT")
+        if ROW_NAME is None: text(f"{b}_name", f"B{i+1}", cx - 74, ycoord(ROW_AMT) + 44, 0.5, 11.0, mats["print"], "LEFT")
+        else: text(f"{b}_name", f"BAND {i+1}", cx, ycoord(ROW_NAME), 0.5, 8.5, mats["print"])
     for row, lab in ((ROW_AMT, "AMOUNT"), (ROW_FRQ, "FREQUENCY"), (ROW_Q, "Q")):
         text(f"rowlab_{row}", lab, SCENE["rowlab_x"], ycoord(row), 0.5, 8.0, mats["print"])
     # global strip
     gy = ycoord(ROW_GLOBAL)
-    box("strip_line", W / 2, gy + 30, 0.3, W - 60, 1.0, 0.4, mats["print"])
-    text("brand", "R4N  MQ-5", 34, gy, 0.5, 12, mats["print"], "LEFT")
-    if not production: knob("in_k", 40, 188, gy, value_angle(0.5), mats, 900)
-    text("in_l", "INPUT", 188, gy - 28, 0.5, 7, mats["print"])
-    if not production: knob("out_k", 40, 252, gy, value_angle(0.5), mats, 901)
-    text("out_l", "OUTPUT", 252, gy - 28, 0.5, 7, mats["print"])
-    for k, (lab, x) in enumerate([("AUTO GAIN", 340), ("BYPASS", 420), ("A", 474), ("B", 506), ("COPY", 548)]):
-        wbtn = 70 if len(lab) > 2 else 26
-        box(f"gbtn{k}", x, gy, 2.5, wbtn if lab != "COPY" else 44, 22, 5, mats["button"], bevel=3)
+    box("strip_line", W / 2, gy + STRIP_LINE_OFF, 0.3, W - 80, 1.0, 0.4, mats["print"])
+    text("brand", "R4N  MQ-5", 40, gy, 0.5, 12, mats["print"], "LEFT")
+    if not production: knob("in_k", 40, IO_X[0], gy, value_angle(0.5), mats, 900)
+    text("in_l", "INPUT", IO_X[0], gy - 30, 0.5, 7, mats["print"])
+    if not production: knob("out_k", 40, IO_X[1], gy, value_angle(0.5), mats, 901)
+    text("out_l", "OUTPUT", IO_X[1], gy - 30, 0.5, 7, mats["print"])
+    for k, (lab, x, wbtn) in enumerate(STRIP_BTNS):
+        box(f"gbtn{k}", x, gy, 2.5, wbtn, 22, 5, mats["button"], bevel=3)
         text(f"gbl{k}", lab, x, gy, 5.2, 7.5, mats["label"])
-    if not production:
+    if not production and not SCENE.get("strip_minimal"):
       box("meter_in", 668, gy + 6, 0.2, 110, 9, 1, mats["window"], bevel=1); text("mil", "IN", 600, gy + 6, 0.5, 7, mats["print"])
-    if not production:
+    if not production and not SCENE.get("strip_minimal"):
       box("meter_out", 668, gy - 7, 0.2, 110, 9, 1, mats["window"], bevel=1); text("mol", "OUT", 598, gy - 7, 0.5, 7, mats["print"])
     box("preset_win", 840, gy, 0.2, 180, 22, 1, mats["window"], bevel=2); text("prl", "PRESET", 840, gy - 22, 0.5, 7, mats["print"])
     for k, (lab, x) in enumerate([("FAV", 958), ("SCALE", 1012), ("SPECTRUM", 1104)]):
-        if production and lab == "FAV": continue
+        if (production or SCENE.get("strip_minimal")) and lab == "FAV": continue
         box(f"gbtn2{k}", x, gy, 2.5, 40 if lab == "FAV" else (52 if lab == "SCALE" else 92), 22, 5, mats["button"], bevel=3)
         text(f"gbl2{k}", lab, x, gy, 5.2, 7.5, mats["label"])
 
@@ -377,6 +567,12 @@ def lights_and_world():
         area("key", (-300, H_HW + 700, 900), (math.radians(-40), math.radians(-25), 0), 900, 500, LIGHT["key"])
     # No overhead fill: with an orthographic camera on the panel normal it would mirror straight into
     # the lens off glossy finishes. Ambient comes from the dim world instead.
+    if LIGHT.get("graze", 0.0) > 0:
+        # faint, low-angle room light from the upper left: reveals surface texture, edges and screw domes
+        l = bpy.data.lights.new("graze", "AREA"); l.shape = "RECTANGLE"; l.size = 300; l.size_y = 300
+        l.energy = LIGHT["graze"]; l.color = (1.0, 0.97, 0.92)
+        o = link(bpy.data.objects.new("graze", l)); o.location = (-500, H_HW + H_TOP + 300, 260)
+        o.rotation_euler = (math.radians(-55), math.radians(-60), 0)
     if LIGHT.get("spill", 0.0) > 0:
         # dark studio: the display's light spilling down over the controls (soft, cool, falls off downwards)
         l = bpy.data.lights.new("spill", "AREA"); l.shape = "RECTANGLE"; l.size = LIGHT.get("spill_w", 1048); l.size_y = LIGHT.get("spill_h", 160)
