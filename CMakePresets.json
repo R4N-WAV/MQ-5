@@ -1,0 +1,26 @@
+{
+  "version": 6,
+  "configurePresets": [
+    { "name": "linux-release", "displayName": "Linux headless engine (Release)", "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/linux-release",
+      "cacheVariables": { "CMAKE_BUILD_TYPE": "Release", "CMAKE_CXX_COMPILER": "g++" } },
+    { "name": "linux-debug", "inherits": "linux-release", "binaryDir": "${sourceDir}/build/linux-debug",
+      "cacheVariables": { "CMAKE_BUILD_TYPE": "Debug" } },
+    { "name": "linux-asan", "inherits": "linux-release", "binaryDir": "${sourceDir}/build/linux-asan",
+      "cacheVariables": { "CMAKE_BUILD_TYPE": "RelWithDebInfo", "MQ5_SANITIZE": "ON", "CMAKE_CXX_COMPILER": "clang++" } },
+    { "name": "win-msvc-x64", "displayName": "Windows MSVC x64 (pinned toolchain, Phase 5)",
+      "generator": "Visual Studio 17 2022", "architecture": "x64",
+      "binaryDir": "${sourceDir}/build/win-msvc-x64",
+      "condition": { "type": "equals", "lhs": "${hostSystemName}", "rhs": "Windows" } }
+  ],
+  "buildPresets": [
+    { "name": "linux-release", "configurePreset": "linux-release" },
+    { "name": "linux-debug", "configurePreset": "linux-debug" },
+    { "name": "linux-asan", "configurePreset": "linux-asan" },
+    { "name": "win-release", "configurePreset": "win-msvc-x64", "configuration": "Release" }
+  ],
+  "testPresets": [
+    { "name": "linux-release", "configurePreset": "linux-release", "output": { "outputOnFailure": true } },
+    { "name": "linux-asan", "configurePreset": "linux-asan", "output": { "outputOnFailure": true } }
+  ]
+}

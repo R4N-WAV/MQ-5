@@ -1,0 +1,5 @@
+build/
+lab/results/*.wav
+lab/results/*.f64
+__pycache__/
+*.pyc
