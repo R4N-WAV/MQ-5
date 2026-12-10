@@ -118,6 +118,52 @@ def screen_glass(name, base, rough, emit):
     nt.links.new(mix.outputs["Shader"], out.inputs["Surface"])
     return m
 
+# Display hardware. "flat": plain glass window (original D14 look). Analog types:
+#   "crt":  thick bezel with rounded opening, recessed tube walls, domed glass (oscilloscope / monitor tube)
+#   "window": smoked filter window with small corner radius, shallow recess (VFD or LED dot-matrix behind glass)
+DISPLAY = dict(type="flat")
+
+def rounded_pts(cx, cy, w, h, r, n=10):
+    pts = []
+    for (qx, qy, a0) in ((cx + w / 2 - r, cy + h / 2 - r, 0), (cx - w / 2 + r, cy + h / 2 - r, 90),
+                         (cx - w / 2 + r, cy - h / 2 + r, 180), (cx + w / 2 - r, cy - h / 2 + r, 270)):
+        for i in range(n + 1):
+            a = math.radians(a0 + 90 * i / n); pts.append((qx + r * math.cos(a), qy + r * math.sin(a)))
+    return pts
+
+def frame(name, outer, inner, z, depth, mat, bevel=1.5):
+    """Plate with a hole: a filled 2D curve (outer + inner outline), extruded, with rounded edges."""
+    cu = bpy.data.curves.new(name, "CURVE"); cu.dimensions = "2D"; cu.fill_mode = "BOTH"
+    cu.extrude = depth / 2; cu.bevel_depth = bevel; cu.bevel_resolution = 3
+    for pts in (outer, inner):
+        sp = cu.splines.new("POLY"); sp.points.add(len(pts) - 1)
+        for i, (x, y) in enumerate(pts): sp.points[i].co = (x, y, 0, 1)
+        sp.use_cyclic_u = True
+    ob = link(bpy.data.objects.new(name, cu)); ob.location = (0, 0, z); ob.data.materials.append(mat)
+    return ob
+
+def analog_display(gx0, gy0, gw, gh, mats):
+    cx, cy = gx0 + gw / 2, gy0 + gh / 2
+    crt = DISPLAY["type"] == "crt"
+    r_in = 30 if crt else 6
+    rim = 22 if crt else 12
+    # raised bezel with a rounded opening
+    frame("bezel", rounded_pts(cx, cy, gw + 2 * rim, gh + 2 * rim, 14 if crt else 6), rounded_pts(cx, cy, gw, gh, r_in),
+          (8 if crt else 4), (10 if crt else 6), mats["bezel"], bevel=2.0)
+    # recess walls (the tube or window well), dark
+    frame("well", rounded_pts(cx, cy, gw + 4, gh + 4, r_in + 2), rounded_pts(cx, cy, gw - 2, gh - 2, r_in - 1),
+          -2, 10, mats["bezel"], bevel=0.5)
+    # glass: domed for a tube, flat for a filter window; edges hidden under the bezel
+    bm = bmesh.new()
+    bmesh.ops.create_grid(bm, x_segments=96, y_segments=32, size=0.5)
+    dome = 5.0 if crt else 0.0
+    for v in bm.verts:
+        u, w = v.co.x * 2, v.co.y * 2
+        v.co = Vector((cx + v.co.x * gw, cy + v.co.y * gh, -1.0 + dome * (1 - u * u) * (1 - w * w)))
+    scr = mesh_obj("screen", bm, mats["glass"])
+    for poly in scr.data.polygons: poly.use_smooth = True
+    return scr
+
 FINISHES = ("hammertone", "wrinkle", "satin", "anodised", "softtouch", "gloss", "glass")
 
 def brushed(name, base, rough, metal, aniso, coat):
@@ -237,8 +283,11 @@ def build(palette, state, view, production=False):
         top_mat = finish_paint("panel_top", P["panel"], P["top_finish"]) if P.get("top_finish") else mats["panel"]
         box("top_plate", W / 2, H_HW + H_TOP / 2, -6, W, H_TOP, 12, top_mat, bevel=2.5)
         gx0, gy0, gw, gh = 76, H_HW + (H_TOP - 324) / 2, 1048, 324
-        box("bezel", gx0 + gw / 2, gy0 + gh / 2, 1.0, gw + 20, gh + 20, 4, mats["bezel"], bevel=3)
-        box("screen", gx0 + gw / 2, gy0 + gh / 2, 3.2, gw, gh, 0.6, mats["glass"])
+        if DISPLAY["type"] == "flat":
+            box("bezel", gx0 + gw / 2, gy0 + gh / 2, 1.0, gw + 20, gh + 20, 4, mats["bezel"], bevel=3)
+            box("screen", gx0 + gw / 2, gy0 + gh / 2, 3.2, gw, gh, 0.6, mats["glass"])
+        else:
+            analog_display(gx0, gy0, gw, gh, mats)
         for sx in (14, W - 14):
             for sy in (H_HW + 14, H_HW + H_TOP - 14):
                 cylinder(f"screw_{sx}_{sy}", 4.5, 1.5, 24, mats["screw"], sx, sy, 0, bevel=0.6)
@@ -325,9 +374,10 @@ def lights_and_world():
     # the lens off glossy finishes. Ambient comes from the dim world instead.
     if LIGHT.get("spill", 0.0) > 0:
         # dark studio: the display's light spilling down over the controls (soft, cool, falls off downwards)
-        l = bpy.data.lights.new("spill", "AREA"); l.shape = "RECTANGLE"; l.size = 1048; l.size_y = 160
+        l = bpy.data.lights.new("spill", "AREA"); l.shape = "RECTANGLE"; l.size = LIGHT.get("spill_w", 1048); l.size_y = LIGHT.get("spill_h", 160)
         l.energy = LIGHT["spill"]; l.color = LIGHT.get("screen_color", (0.80, 0.86, 1.0))
-        o = link(bpy.data.objects.new("spill", l)); o.location = (W / 2, H_HW + 70, 240); o.rotation_euler = (math.radians(-58), 0, 0)
+        o = link(bpy.data.objects.new("spill", l)); o.location = (W / 2, H_HW + LIGHT.get("spill_y", 70), LIGHT.get("spill_z", 240))
+        o.rotation_euler = (math.radians(LIGHT.get("spill_tilt", -58)), 0, 0)
         # the display glass must not mirror this light (it would show as a bright band): exclude it via light linking
         scr = bpy.data.objects.get("screen")
         if scr is not None:
