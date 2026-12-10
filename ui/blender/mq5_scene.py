@@ -122,6 +122,9 @@ def screen_glass(name, base, rough, emit):
 #   "crt":  thick bezel with rounded opening, recessed tube walls, domed glass (oscilloscope / monitor tube)
 #   "window": smoked filter window with small corner radius, shallow recess (VFD or LED dot-matrix behind glass)
 DISPLAY = dict(type="flat")
+# Scene options. ticks/readouts False: no printed dial scales and no readout windows (the plug-in draws numbered scales).
+# state: optional dict(amt, frq, q, modes) overriding the dial positions and band modes of the "moving" state.
+SCENE = dict(ticks=True, readouts=True, rowlab_x=40, state=None)
 
 def rounded_pts(cx, cy, w, h, r, n=10):
     pts = []
@@ -301,18 +304,20 @@ def build(palette, state, view, production=False):
     frq = [0.50, 0.42, 0.50, 0.80, 0.90] if neutral else [0.44, 0.47, 0.50, 0.83, 0.93]
     qv = [0.38] * 5 if neutral else [0.38, 0.52, 0.45, 0.30, 0.38]
     modes = ["EQ", "EQ", "EQ", "EQ", "EQ"] if neutral else ["EQ", "PUMP", "COMP", "COMP", "EQ"]
+    if SCENE.get("state"): amt, frq, qv, modes = (SCENE["state"][k] for k in ("amt", "frq", "q", "modes"))
     for i, cx in enumerate(COLS):
         b = f"b{i+1}"
         if not production:
             knob(b + "_amt", D_AMT, cx, ycoord(ROW_AMT), value_angle(amt[i]), mats, 100 + i)
             knob(b + "_frq", D_FRQ, cx, ycoord(ROW_FRQ), value_angle(frq[i]), mats, 200 + i)
             knob(b + "_q", D_Q, cx, ycoord(ROW_Q), value_angle(qv[i]), mats, 300 + i)
-        scale_ticks(b + "_amt", D_AMT, cx, ycoord(ROW_AMT), mats["print"], 11, True)
-        scale_ticks(b + "_frq", D_FRQ, cx, ycoord(ROW_FRQ), mats["print"], 11)
-        scale_ticks(b + "_q", D_Q, cx, ycoord(ROW_Q), mats["print"], 9)
+        if SCENE["ticks"]:   # off: the plug-in draws mode-dependent numbered scales itself
+            scale_ticks(b + "_amt", D_AMT, cx, ycoord(ROW_AMT), mats["print"], 11, True)
+            scale_ticks(b + "_frq", D_FRQ, cx, ycoord(ROW_FRQ), mats["print"], 11)
+            scale_ticks(b + "_q", D_Q, cx, ycoord(ROW_Q), mats["print"], 9)
         # numeric readout windows beneath each dial (digits are drawn by the UI)
         # readout inside the tick-free 90-degree sector below the dial (>= 8 px to the next hit region)
-        for row, D in ((ROW_AMT, D_AMT), (ROW_FRQ, D_FRQ), (ROW_Q, D_Q)):
+        for row, D in ((ROW_AMT, D_AMT), (ROW_FRQ, D_FRQ), (ROW_Q, D_Q)) if SCENE["readouts"] else ():
             box(f"{b}_win{row}", cx, ycoord(row + D / 2 + 9), 0.2, 56, 13, 1.0, mats["window"], bevel=1.5)
         # mode selector (4-position lever) and, on B1/B5, shape toggle
         sel_angle = {"EQ": -60, "PUMP": -20, "COMP": 20, "CLIP": 60}[modes[i]]
@@ -333,7 +338,7 @@ def build(palette, state, view, production=False):
         text(f"{b}_btnl", "SETTINGS" if production else f"{modes[i]} SETTINGS", cx, ycoord(ROW_BTN), 5.2, 8.0, mats["label"])
         text(f"{b}_name", f"B{i+1}", cx - 74, ycoord(ROW_AMT) + 44, 0.5, 11.0, mats["print"], "LEFT")
     for row, lab in ((ROW_AMT, "AMOUNT"), (ROW_FRQ, "FREQUENCY"), (ROW_Q, "Q")):
-        text(f"rowlab_{row}", lab, 40, ycoord(row), 0.5, 8.0, mats["print"])
+        text(f"rowlab_{row}", lab, SCENE["rowlab_x"], ycoord(row), 0.5, 8.0, mats["print"])
     # global strip
     gy = ycoord(ROW_GLOBAL)
     box("strip_line", W / 2, gy + 30, 0.3, W - 60, 1.0, 0.4, mats["print"])
