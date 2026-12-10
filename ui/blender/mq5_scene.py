@@ -148,12 +148,13 @@ def make_mats(P):
         "print": principled("print", P["print"], 0.45),
         "knob": resin("knob", P["knob"]),
         "cap": brushed("cap", P["cap"], 0.22 if P["capmetal"] else 0.24, P["capmetal"], 0.5 if P["capmetal"] else 0.0, 0.0) if P["capmetal"] else resin("cap", P["cap"]),
-        "index": principled("index", (0.86, 0.82, 0.70), 0.35),
-        "window": principled("window", (0.004, 0.004, 0.005), 0.06, spec=0.6),
+        "index": principled("index", P.get("index", (0.86, 0.82, 0.70)), 0.35),
+        "label": principled("label", P.get("label", (0.86, 0.82, 0.70)), 0.35),
+        "window": principled("window", P.get("window", (0.004, 0.004, 0.005)), 0.06, spec=0.6),
         "button": resin("button", (0.03, 0.03, 0.033)),
         "screw": principled("screw", P["screw"], 0.3, 1.0),
         "bezel": principled("bezel", (0.006, 0.006, 0.007), 0.18),
-        "glass": principled("glass", (0.003, 0.004, 0.006), 0.04, spec=0.7),
+        "glass": principled("glass", P.get("glass", (0.003, 0.004, 0.006)), 0.04, spec=0.7),
     }
 
 def build(palette, state, view, production=False):
@@ -212,7 +213,7 @@ def build(palette, state, view, production=False):
             text(f"{b}_pal", "HP" if i == 0 else "LP", cx + 46, ycoord(ROW_SEL) - 21, 0.5, 6.0, mats["print"])
         # contextual settings button
         box(f"{b}_btn", cx, ycoord(ROW_BTN), 2.5, 128, 24, 5, mats["button"], bevel=3)
-        text(f"{b}_btnl", "SETTINGS" if production else f"{modes[i]} SETTINGS", cx, ycoord(ROW_BTN), 5.2, 8.0, mats["index"])
+        text(f"{b}_btnl", "SETTINGS" if production else f"{modes[i]} SETTINGS", cx, ycoord(ROW_BTN), 5.2, 8.0, mats["label"])
         text(f"{b}_name", f"B{i+1}", cx - 74, ycoord(ROW_AMT) + 44, 0.5, 11.0, mats["print"], "LEFT")
     for row, lab in ((ROW_AMT, "AMOUNT"), (ROW_FRQ, "FREQUENCY"), (ROW_Q, "Q")):
         text(f"rowlab_{row}", lab, 40, ycoord(row), 0.5, 8.0, mats["print"])
@@ -227,7 +228,7 @@ def build(palette, state, view, production=False):
     for k, (lab, x) in enumerate([("AUTO GAIN", 340), ("BYPASS", 420), ("A", 474), ("B", 506), ("COPY", 548)]):
         wbtn = 70 if len(lab) > 2 else 26
         box(f"gbtn{k}", x, gy, 2.5, wbtn if lab != "COPY" else 44, 22, 5, mats["button"], bevel=3)
-        text(f"gbl{k}", lab, x, gy, 5.2, 7.5, mats["index"])
+        text(f"gbl{k}", lab, x, gy, 5.2, 7.5, mats["label"])
     if not production:
       box("meter_in", 668, gy + 6, 0.2, 110, 9, 1, mats["window"], bevel=1); text("mil", "IN", 600, gy + 6, 0.5, 7, mats["print"])
     if not production:
@@ -236,24 +237,28 @@ def build(palette, state, view, production=False):
     for k, (lab, x) in enumerate([("FAV", 958), ("SCALE", 1012), ("SPECTRUM", 1104)]):
         if production and lab == "FAV": continue
         box(f"gbtn2{k}", x, gy, 2.5, 40 if lab == "FAV" else (52 if lab == "SCALE" else 92), 22, 5, mats["button"], bevel=3)
-        text(f"gbl2{k}", lab, x, gy, 5.2, 7.5, mats["index"])
+        text(f"gbl2{k}", lab, x, gy, 5.2, 7.5, mats["label"])
 
     lights_and_world()
     camera(view)
+
+# Lighting levels (brightness studies override these through export_assets.py).
+LIGHT = dict(key=5.0e7, world=0.55)
+VIEW = "AgX"   # display transform; "Standard" keeps colours clean and saturated (mood studies)
 
 def lights_and_world():
     # lights: broad upper-left key + narrow rim cards (controlled rectangular highlights)
     def area(name, loc, rot, size, sy, energy):
         l = bpy.data.lights.new(name, "AREA"); l.shape = "RECTANGLE"; l.size = size; l.size_y = sy; l.energy = energy
         o = link(bpy.data.objects.new(name, l)); o.location = loc; o.rotation_euler = rot
-    area("key", (-300, H_HW + 700, 900), (math.radians(-40), math.radians(-25), 0), 900, 500, 5.0e7)
+    area("key", (-300, H_HW + 700, 900), (math.radians(-40), math.radians(-25), 0), 900, 500, LIGHT["key"])
     # No overhead fill: with an orthographic camera on the panel normal it would mirror straight into
     # the lens off glossy finishes. Ambient comes from the dim world instead.
     area("rim_r", (W + 400, H_HW / 2, 260), (0, math.radians(70), 0), 60, 900, 2.0e6)
     area("rim_b", (W / 2, -350, 220), (math.radians(65), 0, 0), 1400, 40, 1.6e6)
     world = bpy.data.worlds.new("w"); world.use_nodes = True
     world.node_tree.nodes["Background"].inputs["Color"].default_value = (0.03, 0.03, 0.035, 1)
-    world.node_tree.nodes["Background"].inputs["Strength"].default_value = 0.55
+    world.node_tree.nodes["Background"].inputs["Strength"].default_value = LIGHT["world"]
     bpy.context.scene.world = world
 
 def camera(view):
@@ -273,7 +278,7 @@ def render(out, samples):
     sc = bpy.context.scene
     sc.render.engine = "CYCLES"; sc.cycles.device = "CPU"; sc.cycles.samples = samples
     sc.cycles.use_denoising = True
-    sc.view_settings.view_transform = "AgX"; sc.view_settings.look = "None"   # display transform applied once
+    sc.view_settings.view_transform = VIEW; sc.view_settings.look = "None"   # display transform applied once
     sc.render.image_settings.file_format = "PNG"; sc.render.image_settings.color_mode = "RGB"
     sc.render.filepath = out
     bpy.ops.render.render(write_still=True)

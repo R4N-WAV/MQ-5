@@ -26,7 +26,7 @@ def setup_render(samples, transparent):
     sc = bpy.context.scene
     sc.render.engine = "CYCLES"; sc.cycles.device = "CPU"; sc.cycles.samples = samples
     sc.cycles.use_denoising = True
-    sc.view_settings.view_transform = "AgX"; sc.view_settings.look = "None"
+    sc.view_settings.view_transform = S.VIEW; sc.view_settings.look = "None"
     sc.render.film_transparent = transparent
     sc.render.image_settings.file_format = "PNG"
     sc.render.image_settings.color_mode = "RGBA" if transparent else "RGB"
@@ -92,9 +92,13 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("out"); ap.add_argument("--samples", type=int, default=48)
     ap.add_argument("--frames", type=int, default=181); ap.add_argument("--only", default="")
+    ap.add_argument("--world", type=float, default=0.0, help="ambient (world) strength override")
+    ap.add_argument("--key", type=float, default=0.0, help="key light energy override")
     ap.add_argument("--panel", default="", help="override the panel base colour, linear 'r,g,b' (brightness studies)")
     a = ap.parse_args(sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else sys.argv[1:])
     if a.panel: S.PALETTES[PALETTE]["panel"] = tuple(float(v) for v in a.panel.split(","))
+    if a.world: S.LIGHT["world"] = a.world
+    if a.key: S.LIGHT["key"] = a.key
     out = os.path.abspath(a.out); tmp = os.path.join(out, "tmp"); os.makedirs(tmp, exist_ok=True)
     meta = {}
 
