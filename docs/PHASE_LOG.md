@@ -149,3 +149,6 @@ CTest 16/16; unit 55 cases / 2573 checks 0 failures; ASan+UBSan 0 failures; Linu
 Windows x64 bundle cross-built with MinGW-w64 (static runtime; PE32+, system imports only, VST3 exports present, version resource 0.1.0) —
 **never executed** here. SDK licence found to be MIT (Q3 resolved). Release notes: `docs/RELEASE_v0.1.0.md`; packaging: `tools/package_release.sh`.
 The SDK's default Steinberg folder icon is replaced by an R4N icon (`resource/mq5.ico`).
+Published by R4N on 2026-12-10 13:22 UTC as a full public release: https://github.com/R4N-WAV/MQ-5/releases/tag/v0.1.0
+(tag v0.1.0 → 4983048, not pre-release, latest). Both uploaded archives re-downloaded and verified byte-identical by SHA-256:
+win-x64 56ce1044…38a2, linux-x86_64 7ff61e87…71c9.
