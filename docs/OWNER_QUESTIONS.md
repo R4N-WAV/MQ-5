@@ -11,7 +11,14 @@ Each item: the conflict, the evidence, and a recommendation. Independent work co
 3. Ship an AVX2 (x86-64-v3) build with SSE2 fallback: bit-identical output, ~12–16 % faster in this test.
 
 ## Q2 · Palette for the hardware renders (Phase 6, D14.3)
-Four material directions to be rendered with the same camera/geometry: midnight enamel + warm ivory, graphite + silver machining, brushed champagne aluminium, muted deep blue + white. **Blender is not available in this environment**, so renders are blocked here; selection is requested once the four renders exist.
+Four material directions are rendered with the same camera, geometry, lights and exposure (Blender 5.3.1):
+1. **midnight** — midnight enamel with warm ivory print
+2. **graphite** — graphite with silver machining (silver knob caps)
+3. **champagne** — brushed champagne aluminium with dark print
+4. **deepblue** — muted deep blue with white markings
+See `docs/ui_proposals/MQ-5_palette_comparison.jpg` and one sheet per palette (expanded neutral/moving, settings overlay,
+compact, 2× knob). **Please choose one** (or describe a mix). Functional work continues meanwhile; production materials,
+knob atlas and final finish wait for this choice.
 
 ## Q3 · VST3 SDK license route
 The Steinberg VST3 SDK is dual-licensed (GPLv3 or Steinberg's proprietary agreement). Distributing a closed-source MQ-5 requires the proprietary agreement. Please confirm which route R4N uses before any distribution.

@@ -18,9 +18,9 @@ Owner status column records R4N sign-off; "—" means not yet requested.
 | R11 | Solo, Delta, band bypass | D05,14 | 3,6 | **partial**: engine audition (Solo/LOCAL Δ, 5 ms fades) and band bypass implemented; overlay UI pending | T11 smoke | — | Phase 3 |
 | R12 | Input, Output, Auto Gain, bypass | D02,12 | 3–5 | **partial**: bit-exact bypass, latency D verified; Auto Gain implemented, dedicated stability test pending | T02, P00 | — | Phase 3 |
 | R13 | Presets, A/B, automation, state | D10–12 | 3–7 | **partial**: MQ5S state, fuzz, 7 factory listening candidates, atomic save; A/B UI pending | T10, T11, T13 | presets need listening | Phase 3 |
-| R14 | Default analyzer, compact use | D10,13,14 | 5–7 | pending | — | — | — |
-| R15 | Visualization truth, metering | D13 | 6–7 | pending | — | — | — |
-| R16 | Hardware appearance | D14 | 6–7 | blocked (Blender not available; palette decision owner) | — | palette pending | — |
+| R14 | Default analyzer, compact use | D10,13,14 | 5–7 | **partial**: defaults visible ±6 in state; hidden view cannot affect DSP or produce analyzer frames (T14 engine); editor pending | T14, T11 | — | Phase 6 |
+| R15 | Visualization truth, metering | D13 | 6–7 | **partial**: analyzer calibration and passive EQ curve truth verified (T15 objective); rendering/frame pacing pending | T15 | — | Phase 6 |
+| R16 | Hardware appearance | D14 | 6–7 | **pending owner**: Blender source + four palette studies rendered; awaiting palette choice (Q2) | `docs/ui_proposals/` | palette pending | Phase 6 |
 | R17 | CPU, numerics, stability | D11,15,16 | 2–7 | **partial**: numerics, stability, equivalence verified; CPU over provisional shares on test VM, deadline failures at 192 kHz max CLIP (owner CPU + Q1 pending) | T08 sweep, T10–T12, bench | Q1 | Phase 4 |
 | R18 | FL Studio and delivery | D12,16 | 5–8 | **blocked** for Windows/FL; Linux VST3 validator + host boundary test verified | `lab/results/vst3_*_linux.txt` | — | Phase 5 |
 
@@ -41,5 +41,6 @@ Owner status column records R4N sign-off; "—" means not yet requested.
 | T11 | verified | ASan/UBSan clean |
 | T12 | partial | standalone measured (provisional VM); deadline failure 192 kHz max CLIP; target-host run pending |
 | T13 | partial | validator 537/537 and host boundary test pass on Linux build; FL Studio/Windows blocked |
-| T14–T15 | pending / blocked | interface |
+| T14 | partial | engine view-independence verified; editor/host portion blocked |
+| T15 | partial | objective analyzer/curve truth verified; screenshots/frame pacing blocked; palette sign-off pending |
 | T16 | blocked | owner listening |

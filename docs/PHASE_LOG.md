@@ -122,3 +122,22 @@ RT-safety or crash defects. Open gap requiring target host/R4N: CPU at 176.4/192
 - **Not done here (blocked: no Windows toolchain/host in this container):** MSVC x64 build, Windows bundle
   `MQ-5.vst3/Contents/x86_64-win/MQ-5.vst3`, version resource check, FL Studio 25 scan/automation/PDC/render/reopen (T13 host portion).
   `resource/mq5.rc` and the `win-msvc-x64` preset are prepared but untested.
+
+## Phase 6 · Interface — partial (core verified; palette decision requested; Windows shell blocked)
+- **Engine analyzer tap** (D13): wait-free SPSC ring written only while the analyzer is visible; captures normal output before audition.
+  T14 engine portion: output bit-identical with tap on/off; hidden view → 0 analyzer writes; stalled consumer → gap flag, audio unchanged.
+- **mq5_view core** (`src/view`, toolkit-independent): radix-2 FFT, Hann windows 8192/2048/1024 @48k scaled by F/48000
+  (44.1k: 8192/2048/1024; 96k: 16384/4096/2048; 192k: 32768/8192/4096), stereo powers averaged (anti-phase does not cancel),
+  coherent-tone calibration 2|X|/Σw (bin-centred 0.5 → 0.499999999), peak-preserving log pixel bins, resolution crossfades
+  180–360 Hz and 2–4 kHz, 18 ms rise / 220 ms decay by elapsed time. EQ display mapping per D13.1.
+- **Passive EQ curves** from actual coefficients, routed bands composed as 2×2 matrices; L/R and M/S traces with crossfeed flag.
+  T15 objective: display trace vs measured linearized engine response (incl. converters) worst **0.0001 dB** to 20 kHz.
+- **Blender** 5.3.1 (bpy wheel, build 6dba84d904e6) in an isolated venv. `ui/blender/mq5_scene.py` builds the D14.2 layout in
+  logical-px units with the D14.3 knob (11 non-uniform facets, cap .88 D, inset index .035 D from r .10–.43 D), orthographic camera on the
+  panel normal, broad upper-left key + narrow rim cards, AgX display transform applied once. `render_all.sh` renders four palettes ×
+  {expanded neutral, expanded moving, compact, 2× knob}; `compose_proposals.py` adds UI mock-ups (analyzer, readouts, overlay).
+  Layout fixes made from the first renders: brand mark moved to the global strip; edge-band shape toggle separated from the mode labels;
+  numeric readouts moved into the tick-free bottom sector (≥ 8 px clearance to the next control on every row).
+- **Owner decision requested (Q2):** choose one of four material directions — `docs/ui_proposals/`.
+- **Blocked here:** Win32 child view + Direct2D/DirectWrite/WIC shell, knob atlas (181 frames over 270°) export, real FL Studio
+  screenshots at 100/125/150/200 % scaling, frame-pacing measurements at 60–165 Hz (T15 visual portion, T14 host portion).
