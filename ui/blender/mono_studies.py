@@ -28,6 +28,9 @@ STUDIES = {
  "dim":    ("Darkest that stays readable", 0.30, 1.5e5),
  "mid":    ("A little more room light", 0.50, 1.5e5),
  "bright": ("Most room light", 0.80, 1.5e5),
+ "v1":     ("Clearly visible, still dark", 1.4, 1.5e5),
+ "v2":     ("More visible", 2.0, 1.5e5),
+ "v3":     ("Most visible", 2.8, 1.5e5),
 }
 
 if __name__ == "__main__":
