@@ -1,0 +1,184 @@
+name: Build MQ-5 (Windows VST3)
+
+# Runs on every push, and manually: Actions tab -> "Build MQ-5 (Windows VST3)" -> "Run workflow".
+# build:          engine tests, SDK validator, Windows x64 cross-build (MinGW-w64), packaging, NSIS installer.
+# windows-test:   on real Windows: silent install, checks the installed files and the Apps & Features entry,
+#                 runs the editor + audio host test against the installed plug-in, silent uninstall.
+# publish:        an immutable GitHub release vX.Y.Z when asked to (tag, Run workflow, or .github/r4n/release.json).
+on:
+  push:
+  workflow_dispatch:
+    inputs:
+      release:
+        description: "Version to publish as a release (must equal the VERSION file, e.g. 0.2.0-beta.1); leave empty to only build"
+        required: false
+        default: ""
+permissions:
+  contents: read
+
+env:
+  VST3_SDK_TAG: v3.8.1_build_84
+  VST3_SDK_COMMIT: 3cdf9ca5d1f5b1b21e0a86832aa4abe55607bd96
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - name: Get source
+        uses: actions/checkout@v4
+
+      - name: Tools (MinGW-w64, NSIS, Ninja)
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q g++-mingw-w64-x86-64-posix nsis ninja-build zip >/dev/null
+          makensis -VERSION; x86_64-w64-mingw32-g++-posix --version | head -1
+
+      - name: Get the pinned VST3 SDK
+        run: |
+          git clone -q --recursive --depth 1 --shallow-submodules --branch "$VST3_SDK_TAG" https://github.com/steinbergmedia/vst3sdk.git "$RUNNER_TEMP/vst3sdk"
+          got=$(git -C "$RUNNER_TEMP/vst3sdk" rev-parse HEAD)
+          [ "$got" = "$VST3_SDK_COMMIT" ] || { echo "::error::VST3 SDK $VST3_SDK_TAG is $got, expected $VST3_SDK_COMMIT"; exit 1; }
+
+      - name: Engine tests (headless)
+        run: |
+          cmake --preset linux-release
+          cmake --build build/linux-release --parallel
+          ctest --preset linux-release --output-on-failure
+
+      - name: VST3 validator and host boundary test (Linux build of the same code)
+        run: |
+          cmake -S . -B build/vst3 -G Ninja -DCMAKE_BUILD_TYPE=Release -DMQ5_BUILD_VST3=ON -DMQ5_VST3_SDK_DIR="$RUNNER_TEMP/vst3sdk"
+          cmake --build build/vst3 --target MQ5_VST3 validator mq5_vst3_host_test --parallel
+          "$(find build/vst3 -type f -name validator | head -1)" -e build/vst3/VST3/Release/MQ-5.vst3 | tail -3
+          "$(find build/vst3 -type f -name mq5_vst3_host_test | head -1)" build/vst3/VST3/Release/MQ-5.vst3 | tail -3
+
+      - name: Windows x64 build (MinGW-w64, static runtime)
+        run: |
+          cmake -S . -B build/win-mingw -G Ninja -DCMAKE_TOOLCHAIN_FILE=cmake/mingw-w64-x86_64.cmake -DCMAKE_BUILD_TYPE=Release \
+                -DMQ5_BUILD_VST3=ON -DMQ5_VST3_SDK_DIR="$RUNNER_TEMP/vst3sdk" -DMQ5_BUILD_TESTS=OFF -DMQ5_BUILD_LAB=OFF
+          cmake --build build/win-mingw --target MQ5_VST3 mq5_win_editor_test --parallel
+          x86_64-w64-mingw32-objdump -p build/win-mingw/VST3/MQ-5.vst3 | grep "DLL Name"
+
+      - name: Package and build the installer
+        run: |
+          ver=$(head -1 VERSION)
+          tools/package_release.sh "$ver" build/win-mingw/VST3/MQ-5.vst3 build/vst3/VST3/Release/MQ-5.vst3 "$RUNNER_TEMP/vst3sdk" dist
+          tools/build_installer.sh "$ver" "dist/MQ-5-$ver-win-x64-test" installer-out
+          mkdir -p out
+          cp "installer-out/MQ-5-$ver-win-x64-setup.exe" out/MQ-5-setup.exe
+          cp "dist/MQ-5-$ver-win-x64-test.zip" out/MQ-5-VST3-Windows-x64.zip
+          cp build/win-mingw/bin/mq5_win_editor_test.exe out/
+          ls -la out
+
+      - name: Keep the build for the Windows test and the release
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-build
+          path: out/*
+          if-no-files-found: error
+          retention-days: 14
+
+  windows-test:
+    needs: build
+    runs-on: windows-2022
+    timeout-minutes: 30
+    steps:
+      - name: Get source (for the VERSION file)
+        uses: actions/checkout@v4
+
+      - name: Get the build
+        uses: actions/download-artifact@v4
+        with:
+          name: windows-build
+          path: out
+
+      - name: Install silently, check files and the Apps & Features entry
+        shell: pwsh
+        run: |
+          $ver = (Get-Content VERSION -TotalCount 1).Trim()
+          $p = Start-Process out\MQ-5-setup.exe -ArgumentList "/S" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "setup failed ($($p.ExitCode))" }
+          $bin = "$env:CommonProgramFiles\VST3\MQ-5.vst3\Contents\x86_64-win\MQ-5.vst3"
+          if (-not (Test-Path $bin)) { throw "not installed: $bin" }
+          Expand-Archive out\MQ-5-VST3-Windows-x64.zip -DestinationPath zipcheck -Force
+          $zbin = Get-ChildItem -Recurse zipcheck -Filter MQ-5.vst3 -File | Select-Object -First 1
+          if ((Get-FileHash $bin).Hash -ne (Get-FileHash $zbin.FullName).Hash) { throw "installed plug-in differs from the portable zip" }
+          $key = "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\R4N MQ-5"
+          $e = Get-ItemProperty $key
+          if ($e.DisplayVersion -ne $ver) { throw "DisplayVersion '$($e.DisplayVersion)' is not '$ver'" }
+          if (-not $e.UninstallString -or -not $e.InstallLocation) { throw "Apps & Features entry incomplete" }
+          Write-Output "installed $ver OK: $bin"
+
+      - name: Editor and audio host test against the installed plug-in
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path shots | Out-Null
+          $bin = "$env:CommonProgramFiles\VST3\MQ-5.vst3\Contents\x86_64-win\MQ-5.vst3"
+          $p = Start-Process out\mq5_win_editor_test.exe -ArgumentList "`"$bin`"", "`"$PWD\shots`"" -Wait -PassThru -NoNewWindow -RedirectStandardOutput host-test.txt
+          Get-Content host-test.txt
+          if ($p.ExitCode -ne 0) { throw "host test failed ($($p.ExitCode))" }
+
+      - name: Keep the editor screenshots from real Windows
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-editor-screenshots
+          path: |
+            shots/*.bmp
+            host-test.txt
+          if-no-files-found: ignore
+          retention-days: 14
+
+      - name: Uninstall silently
+        shell: pwsh
+        run: |
+          $un = "${env:ProgramFiles}\R4N\MQ-5\Uninstall.exe"
+          if (-not (Test-Path $un)) { throw "uninstaller missing" }
+          Start-Process $un -ArgumentList "/S" -Wait | Out-Null
+          # the NSIS uninstaller hands over to a copy of itself: wait for the files to go
+          $vst = "$env:CommonProgramFiles\VST3\MQ-5.vst3"
+          for ($i = 0; $i -lt 60 -and ((Test-Path $vst) -or (Test-Path $un)); $i++) { Start-Sleep -Milliseconds 500 }
+          if (Test-Path $vst) { throw "uninstall left $vst" }
+          if (Test-Path "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\R4N MQ-5") { throw "uninstall left the Apps & Features entry" }
+          Write-Output "uninstalled OK"
+
+  # Publishes an immutable GitHub release vX.Y.Z from any branch, when asked to by one of:
+  #   a pushed tag (git tag v0.2.0 && git push origin v0.2.0), Run workflow with release = 0.2.0,
+  #   or .github/r4n/release.json {"version": "0.2.0"} committed on the branch (published once).
+  # The version must equal the VERSION file. A version with a suffix (0.2.0-beta.1) is published as a pre-release.
+  # The release carries r4n-manifest.json, which the R4N Launcher uses to install, verify and repair this build.
+  publish:
+    needs: [build, windows-test]
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    concurrency:
+      group: publish-${{ github.ref }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Get the build
+        uses: actions/download-artifact@v4
+        with:
+          name: windows-build
+          path: build-out
+
+      - name: Publish (draft, verify the uploads, then publish)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_VERSION: ${{ inputs.release }}
+          PRODUCT_ID: r4n.mq5
+          DISPLAY_NAME: MQ-5
+          DESCRIPTION: "Five-band dynamic EQ: each band is an EQ, PUMP, COMP/EXPAND or CLIP/DECLIP, with Input, Output and Auto Gain."
+          CATEGORY: Effect
+          FAMILY: nsis
+          UNINSTALL_KEY: "R4N MQ-5"
+          BUNDLE_NAME: MQ-5.vst3
+          SETUP: build-out/MQ-5-setup.exe
+          ZIP: build-out/MQ-5-VST3-Windows-x64.zip
+          VERSION_FILE: VERSION
+          VERSION_REGEX: '^([0-9][0-9A-Za-z.-]*)'
+          NOTES_FILE: .github/r4n/notes.md
+        run: bash .github/r4n/publish.sh

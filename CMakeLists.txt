@@ -1,5 +1,9 @@
 cmake_minimum_required(VERSION 3.25)
-project(MQ5 VERSION 0.1.1 LANGUAGES CXX)
+# Release version: the VERSION file is the single source (e.g. 0.2.0-beta.1). CMake takes its numeric part;
+# the full string reaches the plug-in, the Windows version resource and the installer (src/vst3/mq5_version.h.in).
+file(STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/VERSION" MQ5_VERSION_FULL LIMIT_COUNT 1)
+string(REGEX MATCH "^[0-9]+\\.[0-9]+\\.[0-9]+" MQ5_VERSION_NUM "${MQ5_VERSION_FULL}")
+project(MQ5 VERSION ${MQ5_VERSION_NUM} LANGUAGES CXX)
 
 # R4N MQ-5. The engine (mq5_math/mq5_dsp/mq5_engine) builds headless with no
 # plugin SDK and no GUI dependency (R01). The VST3 target is added only when
@@ -100,7 +104,8 @@ if(MQ5_BUILD_VST3)
   endif()
   smtg_add_vst3plugin(MQ5_VST3 PACKAGE_NAME "MQ-5"
     SOURCES_LIST src/vst3/mq5_factory.cpp src/vst3/mq5_processor.cpp src/vst3/mq5_controller.cpp src/vst3/mq5_editor_win.cpp)
-  target_include_directories(MQ5_VST3 PRIVATE src)
+  configure_file(src/vst3/mq5_version.h.in ${CMAKE_BINARY_DIR}/generated/mq5_version.h @ONLY)
+  target_include_directories(MQ5_VST3 PRIVATE src ${CMAKE_BINARY_DIR}/generated)
   target_link_libraries(MQ5_VST3 PRIVATE sdk mq5_engine)
   if(WIN32)
     target_sources(MQ5_VST3 PRIVATE resource/mq5.rc)

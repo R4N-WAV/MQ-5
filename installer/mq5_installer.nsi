@@ -10,7 +10,10 @@ Unicode true
 !include "FileFunc.nsh"
 
 !ifndef VERSION
-  !define VERSION "0.1.1"
+  !error "define VERSION=<full version from the VERSION file, e.g. 0.2.0-beta.1>"
+!endif
+!ifndef VERSION_NUM
+  !error "define VERSION_NUM=<numeric part, e.g. 0.2.0> (Windows file versions are numbers only)"
 !endif
 !ifndef STAGE
   !error "define STAGE=<staging dir containing MQ-5.vst3, LICENSES, RELEASE_NOTES.md>"
@@ -31,7 +34,7 @@ ShowInstDetails show
 ShowUninstDetails show
 BrandingText "${VENDOR} ${PRODUCT} ${VERSION}"
 
-VIProductVersion "${VERSION}.0"
+VIProductVersion "${VERSION_NUM}.0"
 VIAddVersionKey "ProductName" "${PRODUCT}"
 VIAddVersionKey "CompanyName" "${VENDOR}"
 VIAddVersionKey "FileDescription" "${PRODUCT} ${VERSION} VST3 installer"

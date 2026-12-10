@@ -8,10 +8,10 @@
 using namespace Steinberg;
 using namespace Steinberg::Vst;
 
-// Vendor R4N, product MQ-5, version 0.1.1, category Fx|EQ (D12.1). No contact e-mail embedded.
+// Vendor R4N, product MQ-5, version from the VERSION file, category Fx|EQ (D12.1). No contact e-mail embedded.
 BEGIN_FACTORY_DEF("R4N", "", "")
 DEF_CLASS2(INLINE_UID_FROM_FUID(mq5vst::kProcessorUID), PClassInfo::kManyInstances, kVstAudioEffectClass, "MQ-5",
-           Vst::kDistributable, "Fx|EQ", "0.1.1", kVstVersionString, mq5vst::Processor::createInstance)
+           Vst::kDistributable, "Fx|EQ", MQ5_VERSION_STRING, kVstVersionString, mq5vst::Processor::createInstance)
 DEF_CLASS2(INLINE_UID_FROM_FUID(mq5vst::kControllerUID), PClassInfo::kManyInstances, kVstComponentControllerClass,
-           "MQ-5 Controller", 0, "", "0.1.1", kVstVersionString, mq5vst::Controller::createInstance)
+           "MQ-5 Controller", 0, "", MQ5_VERSION_STRING, kVstVersionString, mq5vst::Controller::createInstance)
 END_FACTORY

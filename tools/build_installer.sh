@@ -22,6 +22,7 @@ cp "$HERE/resource/mq5.ico" "$ST/mq5.ico"
   cat "$WIN/LICENSES/VST3_SDK_MIT.txt"
 } | sed 's/$/\r/' > "$ST/NOTICES.txt"
 mkdir -p "$OUT"
-makensis -V2 -DVERSION="$VER" -DSTAGE="$ST" -DOUTFILE="$OUT/MQ-5-$VER-win-x64-setup.exe" "$HERE/installer/mq5_installer.nsi"
+VER_NUM=$(printf "%s" "$VER" | sed -E 's/^([0-9]+\.[0-9]+\.[0-9]+).*/\1/')
+makensis -V2 -DVERSION="$VER" -DVERSION_NUM="$VER_NUM" -DSTAGE="$ST" -DOUTFILE="$OUT/MQ-5-$VER-win-x64-setup.exe" "$HERE/installer/mq5_installer.nsi"
 rm -rf "$ST"
 ( cd "$OUT" && sha256sum "MQ-5-$VER-win-x64-setup.exe" )
