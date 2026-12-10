@@ -14,7 +14,7 @@ public:
     Steinberg::tresult PLUGIN_API getParamValueByString(Steinberg::Vst::ParamID id, Steinberg::Vst::TChar* text, Steinberg::Vst::ParamValue& v) SMTG_OVERRIDE;
     Steinberg::Vst::ParamValue PLUGIN_API normalizedParamToPlain(Steinberg::Vst::ParamID id, Steinberg::Vst::ParamValue v) SMTG_OVERRIDE;
     Steinberg::Vst::ParamValue PLUGIN_API plainParamToNormalized(Steinberg::Vst::ParamID id, Steinberg::Vst::ParamValue v) SMTG_OVERRIDE;
-    Steinberg::IPlugView* PLUGIN_API createView(Steinberg::FIDString) SMTG_OVERRIDE { return nullptr; } // Phase 6
+    Steinberg::IPlugView* PLUGIN_API createView(Steinberg::FIDString name) SMTG_OVERRIDE;
 
     // Project-only view state and local A/B snapshots (D10.2). New instances: visible, +-6 dB.
     mq5::PluginState local = mq5::defaultState();

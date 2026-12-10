@@ -15,7 +15,7 @@
 	name = MQ-5
 	category = Audio Module Class
 	subCategories = Fx|EQ
-	version = 0.1.0
+	version = 0.1.1
 	sdkVersion = VST 3.8.1
 	cid = C81D6B2B35804301B1F215EBB9BF5C93
 
@@ -23,7 +23,7 @@
 	name = MQ-5 Controller
 	category = Component Controller Class
 	subCategories = 
-	version = 0.1.0
+	version = 0.1.1
 	sdkVersion = VST 3.8.1
 	cid = 0FA5229EE14E4434B8250139C8FE90F3
 

@@ -2,6 +2,8 @@
 
 #include <string>
 #include "engine/param_text.h"
+#include "pluginterfaces/gui/iplugview.h"
+#include "vst3/mq5_editor.h"
 #include "pluginterfaces/base/ibstream.h"
 #include "pluginterfaces/base/ustring.h"
 
@@ -83,6 +85,11 @@ tresult PLUGIN_API Controller::getParamValueByString(ParamID id, TChar* text, Pa
     if (!mq5::parseParam(mq5::paramTable()[size_t(i)], ascii, n)) return kResultFalse;
     v = n;
     return kResultTrue;
+}
+IPlugView* PLUGIN_API Controller::createView(FIDString name) {
+    // Without a view FL Studio shows only its wrapper bar and the plug-in looks dead.
+    if (!name || FIDStringsEqual(name, ViewType::kEditor) == false) return nullptr;
+    return createEditorView(this);
 }
 ParamValue PLUGIN_API Controller::normalizedParamToPlain(ParamID id, ParamValue v) {
     const int i = mq5::paramIndex(id);

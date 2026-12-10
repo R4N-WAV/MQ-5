@@ -29,7 +29,7 @@ Install
   1. Close FL Studio.
   2. Copy the folder MQ-5.vst3 to C:\Program Files\Common Files\VST3\
      If an earlier MQ-5.vst3 exists there, first move it somewhere else (rollback copy).
-  3. Start FL Studio > Options > Manage plugins > Find more plugins (or Rescan) and confirm MQ-5 0.1.0 by R4N.
+  3. Start FL Studio > Options > Manage plugins > Find more plugins (or Rescan) and confirm MQ-5 $VER by R4N.
 Uninstall
   Delete C:\Program Files\Common Files\VST3\MQ-5.vst3 and rescan.
 Rollback
@@ -39,7 +39,7 @@ Verify
   must equal the value in SHA256SUMS.txt.
 Limits of this build
   Built with MinGW-w64 GCC on Linux (the specified release toolchain is MSVC x64). Never loaded on Windows or in
-  FL Studio. No custom editor yet (the host shows its generic parameter view). Not code-signed.
+  FL Studio. Built-in editor (all parameters). Not code-signed.
 TXT
 ( cd "$W" && sha256sum MQ-5.vst3/Contents/x86_64-win/MQ-5.vst3 > SHA256SUMS.txt )
 

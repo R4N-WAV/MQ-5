@@ -1,0 +1,251 @@
+// Windows host test for the MQ-5 editor and processor (runs natively or under Wine).
+// Loads the built .vst3 DLL, instantiates processor + controller, opens the editor in a real
+// window, captures screenshots (BMP), drives it with synthetic mouse input and checks that the
+// edits reach the controller, the component handler and the audio output.
+// Usage: mq5_win_editor_test <path-to-MQ-5.vst3 dll> <out-dir>
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+#include <string>
+#include <vector>
+
+#include "pluginterfaces/base/ipluginbase.h"
+#include "pluginterfaces/gui/iplugview.h"
+#include "pluginterfaces/gui/iplugviewcontentscalesupport.h"
+#include "pluginterfaces/vst/ivstaudioprocessor.h"
+#include "pluginterfaces/vst/ivstcomponent.h"
+#include "pluginterfaces/vst/ivsteditcontroller.h"
+#include "pluginterfaces/vst/ivstprocesscontext.h"
+#include "public.sdk/source/common/memorystream.h"
+#include "public.sdk/source/vst/hosting/parameterchanges.h"
+
+using namespace Steinberg;
+using namespace Steinberg::Vst;
+
+static int gFail = 0;
+#define CHECK(c, ...) do { if (c) { std::printf("PASS  " __VA_ARGS__); std::printf("\n"); } else { std::printf("FAIL  " __VA_ARGS__); std::printf("\n"); ++gFail; } } while (0)
+
+struct Handler : IComponentHandler {
+    int begins = 0, performs = 0, ends = 0; ParamID lastId = 0; ParamValue lastV = -1;
+    tresult PLUGIN_API queryInterface(const TUID iid, void** obj) override {
+        if (FUnknownPrivate::iidEqual(iid, IComponentHandler::iid) || FUnknownPrivate::iidEqual(iid, FUnknown::iid)) { *obj = this; return kResultOk; }
+        *obj = nullptr; return kNoInterface;
+    }
+    uint32 PLUGIN_API addRef() override { return 1; }
+    uint32 PLUGIN_API release() override { return 1; }
+    tresult PLUGIN_API beginEdit(ParamID) override { ++begins; return kResultOk; }
+    tresult PLUGIN_API performEdit(ParamID id, ParamValue v) override { ++performs; lastId = id; lastV = v; return kResultOk; }
+    tresult PLUGIN_API endEdit(ParamID) override { ++ends; return kResultOk; }
+    tresult PLUGIN_API restartComponent(int32) override { return kResultOk; }
+};
+
+struct Frame : IPlugFrame {
+    HWND top = nullptr; int resizes = 0;
+    tresult PLUGIN_API queryInterface(const TUID iid, void** obj) override {
+        if (FUnknownPrivate::iidEqual(iid, IPlugFrame::iid) || FUnknownPrivate::iidEqual(iid, FUnknown::iid)) { *obj = this; return kResultOk; }
+        *obj = nullptr; return kNoInterface;
+    }
+    uint32 PLUGIN_API addRef() override { return 1; }
+    uint32 PLUGIN_API release() override { return 1; }
+    tresult PLUGIN_API resizeView(IPlugView* v, ViewRect* r) override {
+        ++resizes;
+        RECT wr{0, 0, r->getWidth(), r->getHeight()};
+        AdjustWindowRect(&wr, WS_OVERLAPPEDWINDOW, FALSE);
+        SetWindowPos(top, nullptr, 0, 0, wr.right - wr.left, wr.bottom - wr.top, SWP_NOMOVE | SWP_NOZORDER);
+        v->onSize(r);
+        return kResultTrue;
+    }
+};
+
+static void pump(int ms) {
+    const DWORD end = GetTickCount() + DWORD(ms);
+    while (GetTickCount() < end) {
+        MSG m;
+        while (PeekMessageW(&m, nullptr, 0, 0, PM_REMOVE)) { TranslateMessage(&m); DispatchMessageW(&m); }
+        Sleep(5);
+    }
+}
+
+static bool saveBmp(HWND w, const std::string& path) {
+    RECT r; GetClientRect(w, &r);
+    const int W = r.right, H = r.bottom;
+    if (W <= 0 || H <= 0) return false;
+    HDC wdc = GetDC(w), mem = CreateCompatibleDC(wdc);
+    HBITMAP bmp = CreateCompatibleBitmap(wdc, W, H);
+    HGDIOBJ ob = SelectObject(mem, bmp);
+    SendMessageW(w, WM_PRINTCLIENT, WPARAM(mem), PRF_CLIENT);
+    // The editor paints in WM_PAINT; render it via a forced paint into the window then copy.
+    RedrawWindow(w, nullptr, nullptr, RDW_INVALIDATE | RDW_UPDATENOW | RDW_ALLCHILDREN);
+    BitBlt(mem, 0, 0, W, H, wdc, 0, 0, SRCCOPY);
+    BITMAPINFO bi{}; bi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+    bi.bmiHeader.biWidth = W; bi.bmiHeader.biHeight = H; bi.bmiHeader.biPlanes = 1; bi.bmiHeader.biBitCount = 24;
+    const int stride = (W * 3 + 3) & ~3;
+    std::vector<unsigned char> px(size_t(stride) * H);
+    GetDIBits(mem, bmp, 0, H, px.data(), &bi, DIB_RGB_COLORS);
+    SelectObject(mem, ob); DeleteObject(bmp); DeleteDC(mem); ReleaseDC(w, wdc);
+    BITMAPFILEHEADER fh{}; fh.bfType = 0x4D42; fh.bfOffBits = sizeof fh + sizeof(BITMAPINFOHEADER);
+    fh.bfSize = DWORD(fh.bfOffBits + px.size());
+    FILE* f = std::fopen(path.c_str(), "wb");
+    if (!f) return false;
+    std::fwrite(&fh, sizeof fh, 1, f); std::fwrite(&bi.bmiHeader, sizeof(BITMAPINFOHEADER), 1, f);
+    std::fwrite(px.data(), 1, px.size(), f); std::fclose(f);
+    // non-uniform content check: count distinct colours on a coarse grid
+    int distinct = 0; unsigned last = 0xFFFFFFFF;
+    for (size_t i = 0; i + 2 < px.size(); i += 97) { unsigned c = px[i] | (px[i + 1] << 8) | (px[i + 2] << 16); if (c != last) ++distinct; last = c; }
+    return distinct > 50;
+}
+
+static HWND childOf(HWND top) { return GetWindow(top, GW_CHILD); }
+static void click(HWND w, int x, int y, double s) {
+    const LPARAM lp = MAKELPARAM(int(x * s), int(y * s));
+    SendMessageW(w, WM_LBUTTONDOWN, MK_LBUTTON, lp);
+    SendMessageW(w, WM_LBUTTONUP, 0, lp);
+}
+static void drag(HWND w, int x, int y, int dy, double s) {
+    SendMessageW(w, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(int(x * s), int(y * s)));
+    for (int k = 1; k <= 10; ++k) SendMessageW(w, WM_MOUSEMOVE, MK_LBUTTON, MAKELPARAM(int(x * s), int((y + dy * k / 10) * s)));
+    SendMessageW(w, WM_LBUTTONUP, 0, MAKELPARAM(int(x * s), int((y + dy) * s)));
+}
+
+// Render a 1 kHz sine through the processor with the given parameter set; returns output RMS (dB).
+static double renderRms(IAudioProcessor* proc, const std::vector<std::pair<ParamID, double>>& params) {
+    const int N = 512, blocks = 200;
+    std::vector<float> l(N), r(N), ol(N), orr(N);
+    float* in[2] = {l.data(), r.data()}; float* out[2] = {ol.data(), orr.data()};
+    AudioBusBuffers ib{}, ob{}; ib.numChannels = 2; ib.channelBuffers32 = in; ob.numChannels = 2; ob.channelBuffers32 = out;
+    ProcessContext ctx{}; ctx.sampleRate = 48000; ctx.tempo = 120; ctx.state = ProcessContext::kTempoValid | ProcessContext::kPlaying | ProcessContext::kProjectTimeMusicValid;
+    double acc = 0; long cnt = 0; long t = 0;
+    for (int b = 0; b < blocks; ++b) {
+        for (int i = 0; i < N; ++i, ++t) l[i] = r[i] = float(0.25 * std::sin(2 * 3.14159265358979 * 1000.0 * t / 48000.0));
+        ParameterChanges pc;
+        if (b == 0) for (auto& p : params) { int32 qi; if (auto* q = pc.addParameterData(p.first, qi)) { int32 pi; q->addPoint(0, p.second, pi); } }
+        ProcessData d{}; d.processMode = kRealtime; d.symbolicSampleSize = kSample32; d.numSamples = N;
+        d.numInputs = 1; d.numOutputs = 1; d.inputs = &ib; d.outputs = &ob; d.inputParameterChanges = &pc; d.processContext = &ctx;
+        proc->process(d);
+        ctx.projectTimeMusic += N / 48000.0 * 2.0;
+        if (b >= blocks / 2) for (int i = 0; i < N; ++i) { acc += double(ol[i]) * ol[i]; ++cnt; }
+    }
+    return 10.0 * std::log10(acc / cnt + 1e-30);
+}
+
+int main(int argc, char** argv) {
+    if (argc < 3) { std::printf("usage: %s <MQ-5.vst3 dll> <out-dir>\n", argv[0]); return 2; }
+    const std::string out = argv[2];
+    HMODULE mod = LoadLibraryA(argv[1]);
+    CHECK(mod != nullptr, "LoadLibrary %s", argv[1]);
+    if (!mod) return 1;
+    using InitFn = bool (*)(); using GetFactory = IPluginFactory* (PLUGIN_API*)();
+    if (auto init = reinterpret_cast<InitFn>(GetProcAddress(mod, "InitDll"))) init();
+    auto getFactory = reinterpret_cast<GetFactory>(GetProcAddress(mod, "GetPluginFactory"));
+    CHECK(getFactory != nullptr, "GetPluginFactory exported");
+    IPluginFactory* factory = getFactory();
+    PClassInfo ci0{}, ci1{};
+    factory->getClassInfo(0, &ci0); factory->getClassInfo(1, &ci1);
+    IComponent* comp = nullptr; IEditController* ctrl = nullptr;
+    factory->createInstance(ci0.cid, IComponent::iid, reinterpret_cast<void**>(&comp));
+    factory->createInstance(ci1.cid, IEditController::iid, reinterpret_cast<void**>(&ctrl));
+    CHECK(comp && ctrl, "processor and controller instantiated (%s / %s)", ci0.name, ci1.name);
+    if (!comp || !ctrl) return 1;
+    comp->initialize(nullptr); ctrl->initialize(nullptr);
+    Handler handler; ctrl->setComponentHandler(&handler);
+    { MemoryStream ms; comp->getState(&ms); ms.seek(0, IBStream::kIBSeekSet, nullptr); CHECK(ctrl->setComponentState(&ms) == kResultOk, "controller accepts component state"); }
+
+    // ---- audio: neutral vs +12 dB EQ on band 3 (400 Hz bell would barely touch 1 kHz; use band 4 at 1 kHz)
+    IAudioProcessor* proc = nullptr; comp->queryInterface(IAudioProcessor::iid, reinterpret_cast<void**>(&proc));
+    SpeakerArrangement st = SpeakerArr::kStereo; proc->setBusArrangements(&st, 1, &st, 1);
+    ProcessSetup setup{kRealtime, kSample32, 512, 48000.0}; CHECK(proc->setupProcessing(setup) == kResultOk, "setupProcessing 48k/512");
+    comp->activateBus(kAudio, kInput, 0, true); comp->activateBus(kAudio, kOutput, 0, true);
+    comp->setActive(true); proc->setProcessing(true);
+    const double inDb = 10.0 * std::log10(0.25 * 0.25 / 2);
+    const double neutral = renderRms(proc, {});
+    std::printf("INFO  input %.2f dB, neutral output %.2f dB, latency %u\n", inDb, neutral, proc->getLatencySamples());
+    CHECK(std::fabs(neutral - inDb) < 0.5, "neutral passes audio (%.2f dB vs %.2f dB)", neutral, inDb);
+    const ParamID b4 = 1400;
+    const double boosted = renderRms(proc, {{b4 + 2, ctrl->plainParamToNormalized(b4 + 2, 1000.0)}, {b4 + 10, ctrl->plainParamToNormalized(b4 + 10, 12.0)}});
+    CHECK(boosted - neutral > 6.0, "EQ +12 dB @1 kHz audibly changes output (%+.2f dB)", boosted - neutral);
+    proc->setProcessing(false); comp->setActive(false);
+
+    // ---- editor
+    IPlugView* view = ctrl->createView(ViewType::kEditor);
+    CHECK(view != nullptr, "createView(editor) returns a view");
+    if (!view) return 1;
+    CHECK(view->isPlatformTypeSupported(kPlatformTypeHWND) == kResultTrue, "HWND platform supported");
+    ViewRect vr; view->getSize(&vr);
+    std::printf("INFO  editor size %d x %d\n", vr.getWidth(), vr.getHeight());
+    WNDCLASSW wc{}; wc.lpfnWndProc = DefWindowProcW; wc.hInstance = GetModuleHandleW(nullptr); wc.lpszClassName = L"MQ5TestHost";
+    RegisterClassW(&wc);
+    RECT wr{0, 0, vr.getWidth(), vr.getHeight()}; AdjustWindowRect(&wr, WS_OVERLAPPEDWINDOW, FALSE);
+    HWND top = CreateWindowW(L"MQ5TestHost", L"MQ-5 test host", WS_OVERLAPPEDWINDOW | WS_VISIBLE, 0, 0, wr.right - wr.left, wr.bottom - wr.top, nullptr, nullptr, wc.hInstance, nullptr);
+    Frame frame; frame.top = top; view->setFrame(&frame);
+    CHECK(view->attached(top, kPlatformTypeHWND) == kResultOk, "attached to host window");
+    HWND ed = childOf(top);
+    CHECK(ed != nullptr, "editor child window exists");
+    pump(300);
+    CHECK(saveBmp(ed, out + "/editor_default.bmp"), "editor renders (editor_default.bmp)");
+
+    // Band 2 -> PUMP (segment at x = 10+208+8+46, y = 96+34)
+    const ParamID b2 = 1200;
+    handler.begins = handler.performs = handler.ends = 0;
+    click(ed, 10 + 208 + 8 + 46 + 20, 96 + 34 + 12, 1.0);
+    pump(100);
+    CHECK(std::fabs(ctrl->getParamNormalized(b2 + 0) - 1.0 / 3.0) < 1e-9, "click PUMP segment sets band 2 mode (norm %.3f)", ctrl->getParamNormalized(b2 + 0));
+    CHECK(handler.begins == 1 && handler.performs == 1 && handler.ends == 1 && handler.lastId == b2, "host gets begin/perform/end for mode");
+    // Drag band 4 gain knob up (k1 row: y = 96+152, third cell x = 10+3*208+2+2*65)
+    const double g0 = ctrl->getParamNormalized(b4 + 10);
+    handler.begins = handler.performs = handler.ends = 0;
+    drag(ed, 10 + 3 * 208 + 2 + 2 * 65 + 32, 96 + 152 + 40, -60, 1.0);
+    pump(100);
+    const double g1 = ctrl->getParamNormalized(b4 + 10);
+    CHECK(g1 > g0 + 0.2, "drag raises band 4 EQ gain (%.3f -> %.3f)", g0, g1);
+    CHECK(handler.begins == 1 && handler.ends == 1 && handler.performs >= 5, "drag is one gesture (%d/%d/%d)", handler.begins, handler.performs, handler.ends);
+    // Global bypass toggle (x 540..650, y 34..60)
+    click(ed, 560, 46, 1.0);
+    pump(50);
+    CHECK(ctrl->getParamNormalized(4) >= 0.5, "bypass toggle on");
+    click(ed, 560, 46, 1.0);
+    pump(50);
+    CHECK(ctrl->getParamNormalized(4) < 0.5, "bypass toggle off");
+    // Host-side automation reflected (set band 1 freq from "host")
+    ctrl->setParamNormalized(1100 + 2, 0.8);
+    pump(150);
+    CHECK(saveBmp(ed, out + "/editor_edited.bmp"), "editor renders after edits (editor_edited.bmp)");
+
+    // Content scale 1.5
+    IPlugViewContentScaleSupport* scale = nullptr;
+    view->queryInterface(IPlugViewContentScaleSupport::iid, reinterpret_cast<void**>(&scale));
+    CHECK(scale != nullptr, "IPlugViewContentScaleSupport available");
+    if (scale) {
+        scale->setContentScaleFactor(1.5f);
+        pump(200);
+        RECT cr; GetClientRect(ed, &cr);
+        CHECK(cr.right == LONG(std::lround(vr.getWidth() * 1.5)) && frame.resizes >= 1, "1.5x scale resizes editor to %ld x %ld", cr.right, cr.bottom);
+        // Same knob drag in scaled coords still hits band 4 gain
+        const double s0 = ctrl->getParamNormalized(b4 + 10);
+        drag(ed, 10 + 3 * 208 + 2 + 2 * 65 + 32, 96 + 152 + 40, 30, 1.5);
+        CHECK(ctrl->getParamNormalized(b4 + 10) < s0, "hit testing tracks scale");
+        CHECK(saveBmp(ed, out + "/editor_scale150.bmp"), "scaled editor renders (editor_scale150.bmp)");
+        scale->release();
+    }
+    // Close/reopen cycle twice (window class lifetime)
+    for (int k = 0; k < 2; ++k) {
+        view->removed(); view->release();
+        view = ctrl->createView(ViewType::kEditor);
+        view->setFrame(&frame);
+        CHECK(view && view->attached(top, kPlatformTypeHWND) == kResultOk, "reopen editor #%d", k + 1);
+        pump(80);
+    }
+    view->removed(); view->release();
+    DestroyWindow(top);
+    if (proc) proc->release();
+    ctrl->terminate(); comp->terminate(); ctrl->release(); comp->release();
+    factory->release();
+    if (auto exitDll = reinterpret_cast<InitFn>(GetProcAddress(mod, "ExitDll"))) exitDll();
+    FreeLibrary(mod);
+    std::printf("%s  %d failure(s)\n", gFail ? "FAILED" : "ALL PASSED", gFail);
+    return gFail ? 1 : 0;
+}

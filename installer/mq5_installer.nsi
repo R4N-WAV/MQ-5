@@ -1,7 +1,8 @@
 ; R4N MQ-5 Windows x64 installer (NSIS 3). Built by tools/build_installer.sh.
 ; Installs the VST3 bundle into the standard system VST3 folder:
 ;   C:\Program Files\Common Files\VST3\MQ-5.vst3
-; Any existing MQ-5.vst3 is kept as MQ-5.vst3.previous (rollback); it is never silently overwritten.
+; Any existing MQ-5.vst3 is kept as a rollback copy in <install dir>\rollback\MQ-5.vst3, OUTSIDE the VST3
+; folder: hosts (FL Studio) scan the VST3 folder recursively and would otherwise load the old binary too.
 Unicode true
 !include "MUI2.nsh"
 !include "x64.nsh"
@@ -9,7 +10,7 @@ Unicode true
 !include "FileFunc.nsh"
 
 !ifndef VERSION
-  !define VERSION "0.1.0"
+  !define VERSION "0.1.1"
 !endif
 !ifndef STAGE
   !error "define STAGE=<staging dir containing MQ-5.vst3, LICENSES, RELEASE_NOTES.md>"
@@ -76,11 +77,22 @@ FunctionEnd
 Section "MQ-5 VST3" SecMain
   SectionIn RO
   CreateDirectory "$VST3DIR"
-  ; keep any existing installation as a rollback copy
+  ; keep any existing installation as a rollback copy, outside every folder a host scans
+  CreateDirectory "$INSTDIR\rollback"
   ${If} ${FileExists} "$VST3DIR\MQ-5.vst3\*.*"
+    RMDir /r "$INSTDIR\rollback\MQ-5.vst3"
+    Rename "$VST3DIR\MQ-5.vst3" "$INSTDIR\rollback\MQ-5.vst3"
+    ${If} ${FileExists} "$VST3DIR\MQ-5.vst3\*.*"
+      ; rename across volumes can fail: copy instead, then remove the original
+      CopyFiles /SILENT "$VST3DIR\MQ-5.vst3" "$INSTDIR\rollback"
+      RMDir /r "$VST3DIR\MQ-5.vst3"
+    ${EndIf}
+    DetailPrint "Previous MQ-5.vst3 kept in $INSTDIR\rollback"
+  ${EndIf}
+  ; v0.1.0 left its rollback copy inside the VST3 folder, where hosts load it as a duplicate MQ-5
+  ${If} ${FileExists} "$VST3DIR\MQ-5.vst3.previous\*.*"
     RMDir /r "$VST3DIR\MQ-5.vst3.previous"
-    Rename "$VST3DIR\MQ-5.vst3" "$VST3DIR\MQ-5.vst3.previous"
-    DetailPrint "Previous MQ-5.vst3 kept as MQ-5.vst3.previous"
+    DetailPrint "Removed stale MQ-5.vst3.previous from the VST3 folder"
   ${EndIf}
   SetOutPath "$VST3DIR\MQ-5.vst3\Contents\x86_64-win"
   File "${STAGE}\MQ-5.vst3\Contents\x86_64-win\MQ-5.vst3"
@@ -113,11 +125,12 @@ SectionEnd
 
 Section "Uninstall"
   RMDir /r "$VST3DIR\MQ-5.vst3"
-  ${If} ${FileExists} "$VST3DIR\MQ-5.vst3.previous\*.*"
+  ${If} ${FileExists} "$INSTDIR\rollback\MQ-5.vst3\*.*"
     MessageBox MB_YESNO|MB_ICONQUESTION "Restore the previous MQ-5 version that was kept when this one was installed?" /SD IDNO IDNO skipRestore
-      Rename "$VST3DIR\MQ-5.vst3.previous" "$VST3DIR\MQ-5.vst3"
+      Rename "$INSTDIR\rollback\MQ-5.vst3" "$VST3DIR\MQ-5.vst3"
     skipRestore:
   ${EndIf}
+  RMDir /r "$INSTDIR\rollback"
   Delete "$INSTDIR\LICENSES\*.*"
   RMDir "$INSTDIR\LICENSES"
   Delete "$INSTDIR\RELEASE_NOTES.md"

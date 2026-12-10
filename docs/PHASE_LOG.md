@@ -160,3 +160,20 @@ SHA-256 `33a03522c761bbec84aeb81aa12b4b8983302422b7c967bf0bd36cdcfb32fdef`. Inst
 notices/uninstaller in `C:\Program Files\R4N\MQ-5`; Apps & Features entry "R4N MQ-5" 0.1.0, publisher R4N; requires admin; 64-bit Windows only.
 Verified statically (7-Zip listing): payload plug-in byte-identical to the released binary (353003c1…dba1).
 **Not executed:** Wine aborts at startup in this container, and no Windows machine is available. Not code-signed (SmartScreen will warn).
+
+## v0.1.1 · Fix: plug-in showed no controls in FL Studio (2026-12-10)
+Owner report: in FL Studio MQ-5 loaded on the master insert but showed only FL's wrapper bar.
+- **Root cause 1 (plug-in):** `Controller::createView` returned `nullptr`. FL Studio shows no generic parameter panel for
+  VST3 plug-ins, so the window was empty; the default state is neutral by design, so nothing was audible either.
+  Fix: Win32/GDI editor `src/vst3/mq5_editor_win.cpp` (all 93 parameters, gestures via begin/perform/endEdit,
+  30 Hz host-change poll, `IPlugViewContentScaleSupport`). Screenshot: `docs/screenshots/editor_v0.1.1.png`.
+- **Root cause 2 (installer):** upgrades renamed the old install to `VST3\MQ-5.vst3.previous`, inside the recursively
+  scanned VST3 folder (duplicate class ID). Fix: rollback copy in `Program Files\R4N\MQ-5\rollback`; stale `.previous` removed.
+- **Evidence:** `lab/tools/win_editor_test.cpp` (target `mq5_win_editor_test`, MinGW) loads the Windows DLL like a host.
+  Wine 9.0 (wine64 + wine32, Xvfb, clean environment `env -i`; the earlier "Wine aborts" was caused by the inherited
+  environment): 23/23 checks incl. audio (neutral in = out, +12 dB EQ → +12.00 dB), editor render, click/drag/toggle
+  gestures, 1.5× scale, reopen. Installer: v0.1.0 installed twice (reproduces `.previous`), v0.1.1 upgrade removes it and
+  keeps v0.1.0 (353003c1…) in rollback, installed DLL passes 23/23, silent uninstall clean.
+  Linux: CTest 16/16, validator 537/537, host test pass.
+- Installer `release/v0.1.1/MQ-5-0.1.1-win-x64-setup.exe`, SHA-256 `a41852aa73f188f80d7b2177be0fe623be682894249639dee4ca1b23f311f831`.
+- **Not done:** real Windows / FL Studio run (Wine is not Windows). Not code-signed.

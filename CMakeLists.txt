@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.25)
-project(MQ5 VERSION 0.1.0 LANGUAGES CXX)
+project(MQ5 VERSION 0.1.1 LANGUAGES CXX)
 
 # R4N MQ-5. The engine (mq5_math/mq5_dsp/mq5_engine) builds headless with no
 # plugin SDK and no GUI dependency (R01). The VST3 target is added only when
@@ -96,14 +96,22 @@ if(MQ5_BUILD_VST3)
     add_subdirectory(${MQ5_VST3_SDK_DIR}/public.sdk/samples/vst-hosting/validator ${CMAKE_BINARY_DIR}/validator EXCLUDE_FROM_ALL)
   endif()
   smtg_add_vst3plugin(MQ5_VST3 PACKAGE_NAME "MQ-5"
-    SOURCES_LIST src/vst3/mq5_factory.cpp src/vst3/mq5_processor.cpp src/vst3/mq5_controller.cpp)
+    SOURCES_LIST src/vst3/mq5_factory.cpp src/vst3/mq5_processor.cpp src/vst3/mq5_controller.cpp src/vst3/mq5_editor_win.cpp)
   target_include_directories(MQ5_VST3 PRIVATE src)
   target_link_libraries(MQ5_VST3 PRIVATE sdk mq5_engine)
   if(WIN32)
     target_sources(MQ5_VST3 PRIVATE resource/mq5.rc)
+    target_link_libraries(MQ5_VST3 PRIVATE user32 gdi32)
   endif()
   if(NOT MSVC)
     set_target_properties(mq5_engine PROPERTIES POSITION_INDEPENDENT_CODE ON)
+  endif()
+  if(WIN32)
+    # Editor + audio smoke test that loads the built DLL like a host (runs on Windows or under Wine).
+    add_executable(mq5_win_editor_test lab/tools/win_editor_test.cpp
+      ${MQ5_VST3_SDK_DIR}/public.sdk/source/common/memorystream.cpp
+      ${MQ5_VST3_SDK_DIR}/public.sdk/source/vst/hosting/parameterchanges.cpp)
+    target_link_libraries(mq5_win_editor_test PRIVATE sdk user32 gdi32)
   endif()
   if(NOT TARGET sdk_hosting)
     smtg_create_public_sdk_hosting_target()
