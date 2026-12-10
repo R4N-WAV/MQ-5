@@ -141,3 +141,11 @@ RT-safety or crash defects. Open gap requiring target host/R4N: CPU at 176.4/192
 - **Owner decision requested (Q2):** choose one of four material directions — `docs/ui_proposals/`.
 - **Blocked here:** Win32 child view + Direct2D/DirectWrite/WIC shell, knob atlas (181 frames over 270°) export, real FL Studio
   screenshots at 100/125/150/200 % scaling, frame-pacing measurements at 60–165 Hz (T15 visual portion, T14 host portion).
+
+## Phase 8 · Delivery — v0.1.0 **test build** at owner request (Phase 7 not complete)
+Owner instruction 2026-12-10: "release v0.1.0". Per §3 phase 8 the build is labelled a test build because the
+Phase 7 gates (FL Studio, target CPU, listening, palette) are open. Clean rebuild and full verification before tagging:
+CTest 16/16; unit 55 cases / 2573 checks 0 failures; ASan+UBSan 0 failures; Linux VST3 validator 537/537; host test 8/8.
+Windows x64 bundle cross-built with MinGW-w64 (static runtime; PE32+, system imports only, VST3 exports present, version resource 0.1.0) —
+**never executed** here. SDK licence found to be MIT (Q3 resolved). Release notes: `docs/RELEASE_v0.1.0.md`; packaging: `tools/package_release.sh`.
+The SDK's default Steinberg folder icon is replaced by an R4N icon (`resource/mq5.ico`).

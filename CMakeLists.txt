@@ -73,8 +73,23 @@ if(MQ5_BUILD_VST3)
   set(SMTG_ENABLE_VST3_HOSTING_EXAMPLES OFF CACHE BOOL "" FORCE)  # editorhost/audiohost not needed
   set(SMTG_CREATE_PLUGIN_LINK OFF CACHE BOOL "" FORCE)             # never touch an installed plug-in
   set(SMTG_RUN_VST_VALIDATOR OFF CACHE BOOL "" FORCE)              # run explicitly (logged) instead
+  # Own folder icon: never ship the SDK's default Steinberg logo in an R4N bundle.
+  set(SMTG_PACKAGE_ICON_PATH ${CMAKE_CURRENT_SOURCE_DIR}/resource/mq5.ico)
+  if(CMAKE_CROSSCOMPILING AND WIN32)
+    # Cross test builds cannot run Windows post-build tools (attrib, moduleinfotool.exe);
+    # tools/package_release.sh assembles the bundle instead.
+    set(SMTG_CREATE_BUNDLE_FOR_WINDOWS OFF CACHE BOOL "" FORCE)
+    set(SMTG_CREATE_MODULE_INFO OFF CACHE BOOL "" FORCE)
+  endif()
   add_subdirectory(${MQ5_VST3_SDK_DIR} ${CMAKE_BINARY_DIR}/vst3sdk EXCLUDE_FROM_ALL)
   smtg_enable_vst3_sdk()
+  if(MINGW)
+    # MinGW lacks std::aligned_alloc used by the SDK's DataExchange utility, which MQ-5 does not use.
+    # Excluded for the MinGW test build only; the pinned SDK is not modified.
+    get_target_property(_sdk_src sdk SOURCES)
+    list(FILTER _sdk_src EXCLUDE REGEX "utility/dataexchange\\.cpp$")
+    set_target_properties(sdk PROPERTIES SOURCES "${_sdk_src}")
+  endif()
   # SDK validator only (T13), built from the pinned SDK sources.
   if(NOT TARGET validator)
     set(SDK_ROOT ${MQ5_VST3_SDK_DIR})

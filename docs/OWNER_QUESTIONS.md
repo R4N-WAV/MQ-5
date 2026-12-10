@@ -20,8 +20,9 @@ See `docs/ui_proposals/MQ-5_palette_comparison.jpg` and one sheet per palette (e
 compact, 2× knob). **Please choose one** (or describe a mix). Functional work continues meanwhile; production materials,
 knob atlas and final finish wait for this choice.
 
-## Q3 · VST3 SDK license route
-The Steinberg VST3 SDK is dual-licensed (GPLv3 or Steinberg's proprietary agreement). Distributing a closed-source MQ-5 requires the proprietary agreement. Please confirm which route R4N uses before any distribution.
+## Q3 · VST3 SDK license route — **resolved**
+The pinned SDK (3.8.1) is MIT-licensed (`LICENSE.txt` in the SDK). Distribution needs only the notice, which is shipped in
+`LICENSES/VST3_SDK_MIT.txt` inside every archive. (An earlier note here wrongly assumed a GPLv3/proprietary dual licence.)
 
 ## Q4 · Original R1 sketch file
 The uploaded `image.png` has the right size (1200×800) but a different SHA-256 than D14 lists. Please supply the original for reference sign-off.

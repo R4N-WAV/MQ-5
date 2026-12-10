@@ -1,0 +1,301 @@
+[T02] latency: reported D; linearized neutral impulse peaks exactly at D (44.1/48/96 kHz)
+      · F=44100 reported D=362, impulse peak at +362
+      · F=48000 reported D=353, impulse peak at +353
+      · F=96000 reported D=609, impulse peak at +609
+  -> pass (12.0 ms)
+[T02] global settled bypass equals raw input delayed by D, bit-for-bit, float in-place
+  -> pass (17.8 ms)
+[T02] centre identity: every mode at zero (stored makeup/softness latent) equals the neutral path bit-for-bit
+      · mode 1 centre vs neutral max diff 0
+      · mode 2 centre vs neutral max diff 0
+      · mode 3 centre vs neutral max diff 0
+      · mode 3 centre vs neutral max diff 0
+      · COMP -60% then centre, linearized=1: diff from sample 12000 = 0
+      · COMP -60% then centre, linearized=0: diff from sample 110000 = 0
+  -> pass (541.0 ms)
+[T02] pass filter retained at creative zero; EQ amount dormant (FILTER ONLY)
+      · 40 Hz through 120 Hz 24 dB/oct HP: -38.23 dB
+  -> pass (70.5 ms)
+[T10] partition invariance: identical output for 1/7/31/64/257/513/4096 and irregular partitions (double and float)
+      · partition starting 1: max diff 3.44e-15
+      · partition starting 7: max diff 4.88e-15
+      · partition starting 31: max diff 1.03e-14
+      · partition starting 64: max diff 1.02e-14
+      · partition starting 257: max diff 3.44e-15
+      · partition starting 513: max diff 1.03e-14
+      · partition starting 1: max diff 3.66e-15
+      · float path irregular vs 4096: 0
+  -> pass (781.9 ms)
+[T04] routing: disabled projections leak <1e-10 (linear line); dual-mono Mid == Stereo for EQ and COMP
+      · route 1 with orthogonal input: leak 0
+      · route 2 with orthogonal input: leak 0
+      · route 3 with orthogonal input: leak 0
+      · route 4 with orthogonal input: leak 0
+      · dual mono Stereo vs Mid, mode 0: 2e-15
+      · dual mono Stereo vs Mid, mode 2: 1.11e-15
+  -> pass (154.7 ms)
+[T04] overlap: two coincident full CLIP bands equal one copy; orthogonal routes do not compete
+      · single correction rms 0.622, double-band rms 0.622, difference rms 2.55e-18
+      · Mid lane with added Side CLIP band vs Mid alone: 0.000181 (line nonlinearity only)
+  -> pass (218.8 ms)
+[T05] engine PUMP: 120 BPM 1/4 -5 dB trough 25 ms after beat on the control lane; unity at 400 ms
+      · deepest control at source sample 1200 (expected 1200), value -5.0000 dB
+      · stopped, settled pump gain -2.22e-13 dB
+  -> pass (61.1 ms)
+[T06] engine COMP @400 Hz: quiet below knee leaves no dip (bit-exact); strong sustained signal reduces; deeper c reduces more
+      · quiet -60 dBFS: diff vs neutral 0
+      · c=20%: settled reduction 1.086 dB
+      · c=40%: settled reduction 3.998 dB
+      · c=80%: settled reduction 15.307 dB
+  -> pass (438.4 ms)
+[T07] engine EXPAND: silence stays silent; steady tone ~unchanged; modulated detail on a bed lifted <= 6.01 dB; monotone
+      · u=25%: max detail gain 0.662 dB
+      · u=50%: max detail gain 1.325 dB
+      · u=100%: max detail gain 2.649 dB
+      · steady tone settled expand gain 0.0000 dB
+  -> pass (587.5 ms)
+[T09] engine DECLIP: unknown-mask 200 Hz/1 kHz .8 rail through B1 wide low tap improves error >= 6 dB vs clipped
+      · f=200 engine-level improvement 28.88 dB
+      · f=1000 engine-level improvement 25.19 dB
+  -> pass (166.0 ms)
+[T10] Auto Gain: starts at unity, silence frozen, compensates a +6 dB EQ boost, stable on sustained bass
+      · applied -2.892 dB; residual K-weighted level 0.001 dB; spread over last ~2 s 0.0049 dB
+      · 40 Hz +12 dB shelf: applied -8.988 dB, last ~3 s range 0.0852 dB
+  -> pass (1036.9 ms)
+[T05] PUMP: phase-matched loop == continuous; mismatched jump is crossfaded (no gain step > 0.5 dB/sample)
+      · matched loop vs continuous: 1e-12 dB; max per-sample step: continuous 0.094, off-grid jump 0.094 dB
+  -> pass (409.2 ms)
+[T10] discrete transitions on a steady tone: no clicks (output slope stays within 1.15x the tone's own slope)
+      · max |dy| 0.0290 at 10270 (tone bound 0.0314)
+  -> pass (110.8 ms)
+[T11] lifecycle: parameters set before the first prepare survive prepare, re-prepare and rate change
+  -> pass (0.4 ms)
+[T02] bypass engaged mid-stream: exactly raw from D+240 samples (5 ms finite ramp at 48 kHz), no step
+      · max per-sample change across the bypass ramp 0.0818 (tone slope bound 0.0949)
+  -> pass (16.5 ms)
+[T14] analyzer tap is view-only: output identical with tap on/off; hidden view produces no analyzer frames
+      · visible: 48000 frames delivered to the analyzer; hidden: 0 writes
+  -> pass (186.4 ms)
+[P00] D02 latency plan reproduces 353 @48k and 362 @44.1k
+      · F=88200  D=563 samples (6.383 ms)
+      · F=96000  D=609 samples (6.344 ms)
+      · F=176400  D=1092 samples (6.190 ms)
+      · F=192000  D=1185 samples (6.172 ms)
+  -> pass (0.0 ms)
+[P00] D10 parameter maps: bipolar center, inverse and round trip
+      · worst normalized round-trip error 2.22e-16
+  -> pass (3.4 ms)
+[P00] BS.1770 K-weighting at 48 kHz matches published coefficients
+  -> pass (0.0 ms)
+[T01] bell/shelf impulse responses match independent bilinear analytic response (.01 dB, .1 deg)
+      · bell worst 3.40e-11 dB 2.61e-10 deg
+      · low shelf worst 1.79e-12 dB 9.65e-12 deg
+      · high shelf worst 2.10e-12 dB 1.16e-11 deg
+  -> pass (2125.6 ms)
+[T01] bell centre gain, shelf midpoint |H|=A, reciprocity of opposite bells (<1e-10)
+      · centre 2.84e-11 dB, shelf midpoint 7.11e-15 dB, reciprocal residual 1.11e-15
+  -> pass (44.9 ms)
+[T01] pass filters: match analytic cascade; Butterworth -3 dB at fc for q=.7; asymptotic slopes 6/12/18/24
+      · pass cascade worst 2.18e-10 dB 2.41e-09 deg
+      · order 1 type 0: |H(fc)| -3.0103 dB
+      ·     asymptotic 6.008 dB/oct
+      · order 1 type 1: |H(fc)| -3.0103 dB
+      ·     asymptotic 6.032 dB/oct
+      · order 2 type 0: |H(fc)| -3.0103 dB
+      ·     asymptotic 12.041 dB/oct
+      · order 2 type 1: |H(fc)| -3.0103 dB
+      ·     asymptotic 12.089 dB/oct
+      · order 3 type 0: |H(fc)| -3.0103 dB
+      ·     asymptotic 18.062 dB/oct
+      · order 3 type 1: |H(fc)| -3.0103 dB
+      ·     asymptotic 18.133 dB/oct
+      · order 4 type 0: |H(fc)| -3.0103 dB
+      ·     asymptotic 24.082 dB/oct
+      · order 4 type 1: |H(fc)| -3.0103 dB
+      ·     asymptotic 24.178 dB/oct
+  -> pass (739.1 ms)
+[T01] creative shape C=k b: unity and real at fc; |1+(G-1)C|^2 = 1+(G^2-1)|C|^2
+  -> pass (0.0 ms)
+[T01] bell gain-Q law monotone in q, Qe<=5, relative rise <3.56% at +-6 dB
+  -> pass (0.0 ms)
+[T03] magnetic: analytic sinh root vs bracketed Newton; residual <=1e-10 rel
+      · analytic vs Newton 1.96e-13, residual 7.61e-16, max iterations 4
+  -> pass (2.0 ms)
+[T03] magnetic: production recursion vs dimensional MNA oracle (state match, normalization sweep)
+      · production vs MNA worst 9.77e-15; across Rs/L scaling 9.77e-15
+  -> pass (37.9 ms)
+[T03] valve: normalized law vs dimensional 2D triode solve; T(0)=0, T'(0)=1, monotone
+      · oracle bias: rho=0.5500, Vg0=-0.900 V, Vp0=290.0 V
+      · normalized vs dimensional 4.50e-13, T'(0)=1.000000000047, max iters 4
+      · cutoff region: T(-10)=-1.8718 (constant below cutoff x=-2.3846)
+  -> pass (97.2 ms)
+[T03] D17 line probe reproduced in C++ (mix .12, 48k host-rate probe)
+      · 50 Hz: fund -0.00585 dB H2 -56.62 H3 -75.20 dBc
+      · 1 kHz: fund -0.00135 dB H2 -56.61 H3 -85.64 dBc
+  -> pass (20.4 ms)
+[T03] normal-level fundamental change <.1 dB single pass (mix .04, seed), stack growth logged
+      · f=50  fund -0.00063 dB  H2 -75.20 dBc
+      ·         H3 -91.71 dBc
+      · f=1000  fund -0.00006 dB  H2 -75.19 dBc
+      ·         H3 -113.29 dBc
+      · stack 50 Hz x1: fund -0.005 dB H2 -66.18 dBc
+      · stack 50 Hz x10: fund -0.049 dB H2 -46.19 dBc
+      · stack 50 Hz x40: fund -0.190 dB H2 -34.18 dBc
+  -> pass (474.1 ms)
+[T03] silence in -> exact silence out; offset decays; extreme finite bursts stay finite
+      · residual after 4 s silence following burst: -6.810e-45
+  -> pass (59.9 ms)
+[T05] PUMP envelope: 120 BPM, -5 dB, 1/4: trough 25 ms after beat (0.562341), unity at 400 ms
+      · max E 1.000000 at 0.0250 s
+  -> pass (0.1 ms)
+[T05] PUMP envelope C2 continuity at joins; normalization when a+r>1; negative pre-roll phase
+  -> pass (0.1 ms)
+[T06] COMP request: zero at c=0, below-knee quiet zero, monotone in c at driven level
+  -> pass (0.0 ms)
+[T06] optical memory: longer exposure -> longer recovery at matched initial reduction
+      · initial 6.00 dB: t50 0.062 s, t90 0.185 s
+      ·     within 0.1 dB 0.314 s
+      · initial 6.00 dB: t50 0.066 s, t90 0.208 s
+      ·     within 0.1 dB 0.413 s
+      · initial 6.00 dB: t50 0.080 s, t90 0.312 s
+      ·     within 0.1 dB 0.715 s
+  -> pass (332.4 ms)
+[T08] knee: C1 joins, no negative slope, primitive J matches numeric integral of residual
+      · J vs integral 3.38e-11, slope jump at joins 2.63e-07
+  -> pass (7.9 ms)
+[T08] divided difference: special cases agree with generic formula; odd symmetry; continuity across softness
+      · worst D mismatch 3.23e-13
+  -> pass (2.7 ms)
+[T08] halfband prototypes: pass ripple <.001 dB to 20 kHz, stop peak < -95 dB, DC per polyphase
+      · in 44100 taps 161: stop -104.73 dB
+      ·     ripple 5.08e-05 dB, polyphase DC even-odd 1.54e-06
+      · in 48000 taps 97: stop -105.58 dB
+      ·     ripple 5.42e-05 dB, polyphase DC even-odd 1.97e-06
+      · in 88200 taps 33: stop -102.81 dB
+      ·     ripple 9.75e-05 dB, polyphase DC even-odd -9.30e-06
+      · in 96000 taps 33: stop -103.63 dB
+      ·     ripple 9.75e-05 dB, polyphase DC even-odd -9.30e-06
+      · in 192000 taps 33: stop -106.20 dB
+      ·     ripple 8.29e-05 dB, polyphase DC even-odd -9.30e-06
+      · in 384000 taps 33: stop -106.66 dB
+      ·     ripple 7.96e-05 dB, polyphase DC even-odd -9.30e-06
+      · in 768000 taps 33: stop -106.66 dB
+      ·     ripple 3.28e-05 dB, polyphase DC even-odd -9.30e-06
+  -> pass (45.6 ms)
+[T08] streaming up/down: impulse symmetry, round-trip delay (L-1)/2 at f, DC on both phases
+      · L=33 impulse asymmetry 0.0e+00, round-trip peak at host sample 16
+      ·     round-trip centre tap 0.928618 (band-limited, not a delta near F/2)
+      ·     DC phases: 0.999995352222 1.000004647778
+      · L=97 impulse asymmetry 0.0e+00, round-trip peak at host sample 48
+      ·     round-trip centre tap 0.976211 (band-limited, not a delta near F/2)
+      ·     DC phases: 1.000000982744 0.999999017256
+      · L=161 impulse asymmetry 0.0e+00, round-trip peak at host sample 80
+      ·     round-trip centre tap 0.985727 (band-limited, not a delta near F/2)
+      ·     DC phases: 1.000000772086 0.999999227914
+  -> pass (0.2 ms)
+[T08] nested CLIP stage linearized diagnostic: impulse delay exactly 30 R samples
+      · peak at 30 R samples, value 0.928600, asymmetry 0.00e+00
+  -> pass (0.1 ms)
+[T08] D17 hard case 9973 Hz x2.3 hard clip at 48k: production tap alias <= -85 dBc, fundamental vs 64x oracle
+      · in-band nonfundamental -103.65 dBc; fundamental 1.23436 (64x oracle 1.23190)
+      · fundamental bias 0.0173 dB
+  -> pass (82.6 ms)
+[T08] hard-clip sweep at 48 kHz: production vs 64x/128x ideal (harmonic error, alias energy, fundamental bias)
+      · f=997 amp=1.2: alias -138.7 dBc
+      ·     harmonic |err| max 0.0402 dB (vs 128x), fundamental bias 0.0001 dB
+      · f=997 amp=2.3: alias -134.2 dBc
+      ·     harmonic |err| max 0.0353 dB (vs 128x), fundamental bias 0.0002 dB
+      · f=997 amp=4.0: alias -128.9 dBc
+      ·     harmonic |err| max 0.0350 dB (vs 128x), fundamental bias 0.0004 dB
+      · f=3001 amp=1.2: alias -130.6 dBc
+      ·     harmonic |err| max 0.0232 dB (vs 128x), fundamental bias 0.0005 dB
+      · f=3001 amp=2.3: alias -123.7 dBc
+      ·     harmonic |err| max 0.0233 dB (vs 128x), fundamental bias 0.0017 dB
+      · f=3001 amp=4.0: alias -118.9 dBc
+      ·     harmonic |err| max 0.0223 dB (vs 128x), fundamental bias 0.0036 dB
+      · f=5003 amp=1.2: alias -121.1 dBc
+      ·     harmonic |err| max 0.0310 dB (vs 128x), fundamental bias 0.0012 dB
+      · f=5003 amp=2.3: alias -112.5 dBc
+      ·     harmonic |err| max 0.0230 dB (vs 128x), fundamental bias 0.0046 dB
+      · f=5003 amp=4.0: alias -107.8 dBc
+      ·     harmonic |err| max 0.0223 dB (vs 128x), fundamental bias 0.0098 dB
+      · f=9973 amp=1.2: alias -106.9 dBc
+      ·     harmonic |err| max 0.0044 dB (vs 128x), fundamental bias 0.0044 dB
+      · f=9973 amp=2.3: alias -103.6 dBc
+      ·     harmonic |err| max 0.0173 dB (vs 128x), fundamental bias 0.0173 dB
+      · f=9973 amp=4.0: alias -97.3 dBc
+      ·     harmonic |err| max 0.0367 dB (vs 128x), fundamental bias 0.0367 dB
+      · f=15013 amp=1.2: alias -101.3 dBc
+      ·     harmonic |err| max 0.0099 dB (vs 128x), fundamental bias 0.0099 dB
+      · f=15013 amp=2.3: alias -103.8 dBc
+      ·     harmonic |err| max 0.0389 dB (vs 128x), fundamental bias 0.0389 dB
+      · f=15013 amp=4.0: alias -101.2 dBc
+      ·     harmonic |err| max 0.0825 dB (vs 128x), fundamental bias 0.0825 dB
+      · worst alias -97.3 dBc; worst in-band harmonic error 0.0825 dB; 64x vs 128x oracle 7.64e-13 (relative)
+  -> pass (5428.9 ms)
+[T09] bridge: cubic equals curvature-minimizing solve (banded normal equations)
+      · cubic vs minimizer worst relative 1.11e-10
+  -> pass (0.2 ms)
+[T09] D17 blind detector reproduction (0.8 rail, 48 kHz): accepted counts and improvements
+      · f=50 accepted 100, improvement 24.253 dB
+      ·     clean control accepted 0
+      · f=200 accepted 400, improvement 27.054 dB
+      ·     clean control accepted 0
+      · f=1000 accepted 2000, improvement 25.971 dB
+      ·     clean control accepted 0
+      · f=5000 accepted 0, improvement 0.000 dB
+      ·     clean control accepted 0
+  -> pass (6.4 ms)
+[T09] negative suite: silence, DC, square wave, quantized low-level sine, long hold -> no accepted runs
+      · silence 0, DC 0, square 0
+      · quantized 0, long hold 0
+  -> pass (3.4 ms)
+[T09] runs crossing ring wrap and 1-sample pushes; oversize runs discarded; seam invalidates
+      · 10 s at 44.1k through ring wraps: accepted 6600, improvement 29.68 dB
+      · oversize runs discarded 20, accepted 0
+  -> pass (13.8 ms)
+[T11] no allocation inside process(): all modes active, events, transitions, auditions
+      · allocations during 400 process() calls: 0
+  -> pass (571.6 ms)
+[T11] nonfinite injection contained to the lane; +24 dB trim and extreme bursts stay finite; recovery
+      · nonfinite inputs counted 100
+      · max |out| in last 100 ms of 6 s silence: 7.74e-66
+  -> pass (1825.0 ms)
+[T11] state: round trip, transactional rejection of corrupted/truncated/duplicate blobs (fuzz)
+      · bit flips accepted 0 / 2000
+  -> pass (54.3 ms)
+[T13] normalized settings round trip within 1e-12 in own double state (all parameters)
+      · worst continuous normalized round trip 2.22e-16
+  -> pass (0.2 ms)
+[T12] optimized folded halfband == direct-form oracle (33/97/161 taps, random input)
+      · L=33: up 5.55e-16, down 5.85e-16 (relative, incl. 1e6 spikes)
+      · L=97: up 4.01e-15, down 5.65e-15 (relative, incl. 1e6 spikes)
+      · L=161: up 3.82e-15, down 6.07e-15 (relative, incl. 1e6 spikes)
+  -> pass (5.1 ms)
+[T12] CLIP stage skip/replay and D reuse are bit-identical to the plain chain (bursts, automation, softness)
+      · softness 0.0: max |skip - plain| = 0, skipped 170549 of 400000 ticks
+      · softness 0.5: max |skip - plain| = 0, skipped 170544 of 400000 ticks
+      · softness 1.0: max |skip - plain| = 0, skipped 170540 of 400000 ticks
+  -> pass (313.1 ms)
+[T12] 2-lane CLIP stage is bit-identical to two scalar stages
+      · max lane difference 0
+  -> pass (90.1 ms)
+[T15] analyzer: bin-centred tone recovers peak amplitude in every resolution; anti-phase does not cancel; window scaling
+      · F=44100 windows 8192 / 2048
+      ·     and 1024
+      · F=48000 windows 8192 / 2048
+      ·     and 1024
+      · F=96000 windows 16384 / 4096
+      ·     and 2048
+      · F=192000 windows 32768 / 8192
+      ·     and 4096
+      · bin-centred 984.38 Hz, amp 0.5, anti-phase L/R: recovered 0.499999999
+      · display at tone pixel -6.021 dB
+  -> pass (37.8 ms)
+[T15] EQ display curve equals the engine's measured linearized response (L/R and M/S traces)
+      · display L trace vs measured (incl. converters) worst 0.0001 dB to 20 kHz
+      · at 1060 Hz: M 5.91 dB, S 0.00 dB
+      ·     S -0.00 dB
+  -> pass (130.8 ms)
+
+55 cases, 2573 checks, 0 failed checks, 0 failed cases
