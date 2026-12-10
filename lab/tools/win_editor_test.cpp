@@ -218,8 +218,46 @@ int main(int argc, char** argv) {
     dragAt(832, 121, 0, -60);
     pump(100);
     const double g1 = ctrl->getParamNormalized(b4 + 10);
-    CHECK(g1 > g0 + 0.15, "drag raises band 4 EQ gain (%.3f -> %.3f)", g0, g1);
+    CHECK(g1 > g0 + 0.05, "drag raises band 4 EQ gain (%.3f -> %.3f)", g0, g1);
     CHECK(handler.begins == 1 && handler.ends == 1 && handler.performs >= 5, "drag is one gesture (%d/%d/%d)", handler.begins, handler.performs, handler.ends);
+    // Sensitivity: 60 design units = 45 px at the default size; a full sweep is 600 px, so 0.075 of the range; Shift 5x finer
+    CHECK(std::fabs((g1 - g0) - 0.075) < 0.005, "low sensitivity: 45 px of drag move %.3f of the range (expect 0.075)", g1 - g0);
+    {
+        const double s0 = ctrl->getParamNormalized(b4 + 10);
+        SendMessageW(ed, WM_LBUTTONDOWN, MK_LBUTTON | MK_SHIFT, MAKELPARAM(int(832 * K), int((TOP + 161) * K)));
+        for (int s = 1; s <= 10; ++s) SendMessageW(ed, WM_MOUSEMOVE, MK_LBUTTON | MK_SHIFT, MAKELPARAM(int(832 * K), int((TOP + 161 - 6 * s) * K)));
+        SendMessageW(ed, WM_LBUTTONUP, 0, MAKELPARAM(int(832 * K), int((TOP + 101) * K)));
+        const double s1 = ctrl->getParamNormalized(b4 + 10);
+        CHECK(std::fabs((s1 - s0) - 0.015) < 0.002, "Shift fine drag: 45 px move %.4f (expect 0.015)", s1 - s0);
+    }
+    // Double-click resets to the default
+    {
+        const LPARAM lp = MAKELPARAM(int(832 * K), int((TOP + 121) * K));
+        SendMessageW(ed, WM_LBUTTONDOWN, MK_LBUTTON, lp); SendMessageW(ed, WM_LBUTTONUP, 0, lp);
+        SendMessageW(ed, WM_LBUTTONDBLCLK, MK_LBUTTON, lp); SendMessageW(ed, WM_LBUTTONUP, 0, lp);
+        pump(30);
+        CHECK(std::fabs(ctrl->getParamNormalized(b4 + 10) - 0.5) < 1e-12, "double-click resets band 4 gain to 0 dB");
+    }
+    // Right-click: type a value. Enter applies, Esc cancels, invalid text is refused.
+    auto typeInto = [&](double x, double yHw, const wchar_t* text, WPARAM key) {
+        SendMessageW(ed, WM_RBUTTONDOWN, MK_RBUTTON, MAKELPARAM(int(x * K), int((TOP + yHw) * K)));
+        pump(30);
+        HWND e = FindWindowExW(ed, nullptr, L"Edit", nullptr);
+        if (!e) return false;
+        SetWindowTextW(e, text);
+        SendMessageW(e, WM_KEYDOWN, key, 0);
+        pump(30);
+        return FindWindowExW(ed, nullptr, L"Edit", nullptr) == nullptr;   // field closed again
+    };
+    CHECK(typeInto(832, 121, L"+6", VK_RETURN), "right-click opens a value field; Enter closes it");
+    CHECK(std::fabs(ctrl->normalizedParamToPlain(b4 + 10, ctrl->getParamNormalized(b4 + 10)) - 6.0) < 1e-6, "typed +6 sets band 4 gain to %.3f dB",
+          ctrl->normalizedParamToPlain(b4 + 10, ctrl->getParamNormalized(b4 + 10)));
+    CHECK(typeInto(832, 253, L"2.5k", VK_RETURN), "value field on the frequency knob");
+    CHECK(std::fabs(ctrl->normalizedParamToPlain(b4 + 2, ctrl->getParamNormalized(b4 + 2)) - 2500.0) < 0.01, "typed 2.5k sets band 4 frequency to %.2f Hz",
+          ctrl->normalizedParamToPlain(b4 + 2, ctrl->getParamNormalized(b4 + 2)));
+    { const double before = ctrl->getParamNormalized(b4 + 2);
+      CHECK(typeInto(832, 253, L"abc", VK_RETURN) && ctrl->getParamNormalized(b4 + 2) == before, "invalid text is refused, value unchanged");
+      CHECK(typeInto(832, 253, L"100", VK_ESCAPE) && ctrl->getParamNormalized(b4 + 2) == before, "Esc cancels typed entry"); }
     // Band 5 shape lever
     at(1064 + 46, 34); pump(50);
     CHECK(ctrl->getParamNormalized(1500 + 1) >= 0.5, "band 5 lever switches shape to pass filter");

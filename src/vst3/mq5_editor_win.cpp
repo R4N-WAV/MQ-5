@@ -60,6 +60,7 @@ constexpr double kDAmt = 100, kDFrq = 86, kDQ = 78, kDIo = 40;
 constexpr double kScrX0 = 76, kScrY0 = 23, kScrX1 = 1124, kScrY1 = 347;  // analyzer glass (expanded view)
 constexpr double kUserScales[4] = {0.8, 1.0, 1.2, 1.4};
 constexpr UINT_PTR kTimerId = 1;
+constexpr double kDragFull = 600.0;   // px of vertical travel for a full knob sweep at the default size
 constexpr const wchar_t* kClassName = L"R4N_MQ5_EditorWindow";
 
 const G::Color kIvory(255, 236, 226, 205), kDimIvory(255, 150, 144, 132), kWhite(255, 240, 242, 245);
@@ -184,6 +185,7 @@ public:
         if (hwnd_) {
             KillTimer(hwnd_, kTimerId);
             if (gesture_) endGesture();
+            closeEdit(false);
             SetWindowLongPtrW(hwnd_, GWLP_USERDATA, 0);
             DestroyWindow(hwnd_); hwnd_ = nullptr;
             unregisterClass();
@@ -216,7 +218,10 @@ public:
     REFCOUNT_METHODS(CPluginView)
 
 private:
-    ~Editor() override = default;
+    ~Editor() override {
+        if (editFont_) DeleteObject(editFont_);
+        if (editBrush_) DeleteObject(editBrush_);
+    }
 
     // ---------------------------------------------------------------- size / mapping
     mq5::ViewState& view() { return controller_->local.view; }
@@ -458,12 +463,13 @@ private:
 
     // ---------------------------------------------------------------- input
     void onDown(int px, int py, WPARAM keys, bool dbl) {
+        if (edit_) closeEdit(false);
         SetFocus(hwnd_);
         const Target t = hit(px, py);
         if (menuId_ && t.kind != Hit::OvMenu && t.kind != Hit::OvDrop) { menuId_ = 0; invalidate(); if (t.kind == Hit::OvPanel || t.kind == Hit::None) return; }
         switch (t.kind) {
         case Hit::Dial: case Hit::OvKnob:
-            if (dbl || (keys & MK_CONTROL)) { setOnce(t.id, defaultNorm(t.id)); return; }
+            if (dbl || (keys & MK_CONTROL)) { endGesture(); setOnce(t.id, defaultNorm(t.id)); return; }   // double-click / Ctrl-click: default
             beginGesture(t.id); dragHorizontal_ = false;
             dragStart_ = dragHorizontal_ ? px : py; dragValue_ = norm(t.id);
             SetCapture(hwnd_);
@@ -484,6 +490,68 @@ private:
         default: return;
         }
     }
+    // ---------------------------------------------------------------- typed value entry (right-click on a knob)
+    // A small edit field over the knob, prefilled with the current value. Enter applies (parsed by mq5::parseParam:
+    // units optional, "k" for kHz, "comp"/"exp"/"clip"/"declip" words accepted), Esc or clicking elsewhere cancels.
+    void onRightDown(int px, int py) {
+        const Target t = hit(px, py);
+        if (t.kind != Hit::Dial && t.kind != Hit::OvKnob) { closeEdit(false); return; }
+        openEdit(t.id, px, py);
+    }
+    void openEdit(ParamID id, int px, int py) {
+        closeEdit(false);
+        endGesture();
+        const int w = int(std::lround(96 * k())), h = int(std::lround(24 * k()));
+        RECT cr; GetClientRect(hwnd_, &cr);
+        const int x = std::clamp(px - w / 2, 2, std::max<int>(2, int(cr.right) - w - 2));
+        const int y = std::clamp(py - h / 2, 2, std::max<int>(2, int(cr.bottom) - h - 2));
+        edit_ = CreateWindowExW(0, L"EDIT", paramText(id).c_str(), WS_CHILD | WS_VISIBLE | WS_BORDER | ES_CENTER | ES_AUTOHSCROLL,
+                                x, y, w, h, hwnd_, nullptr, moduleInstance(), nullptr);
+        if (!edit_) return;
+        editId_ = id;
+        if (!editBrush_) editBrush_ = CreateSolidBrush(RGB(22, 24, 29));
+        if (editFont_) DeleteObject(editFont_);
+        editFont_ = CreateFontW(-std::max(8, int(std::lround(13 * k()))), 0, 0, 0, FW_SEMIBOLD, 0, 0, 0, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
+                                CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_SWISS, L"Segoe UI");
+        SendMessageW(edit_, WM_SETFONT, WPARAM(editFont_), TRUE);
+        SetPropW(edit_, L"MQ5Editor", this);
+        editOrig_ = reinterpret_cast<WNDPROC>(SetWindowLongPtrW(edit_, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(&Editor::editProc)));
+        SendMessageW(edit_, EM_SETSEL, 0, -1);
+        SetFocus(edit_);
+    }
+    void closeEdit(bool commit) {
+        if (!edit_) return;
+        HWND e = edit_; edit_ = nullptr;   // re-entrancy: DestroyWindow sends WM_KILLFOCUS
+        if (commit) {
+            wchar_t buf[64] = {}; GetWindowTextW(e, buf, 63);
+            std::string txt; for (const wchar_t* c = buf; *c; ++c) txt.push_back(*c < 128 ? char(*c) : (*c == 0x2212 ? '-' : ' '));
+            double n = 0.0;
+            if (const auto* p = info(editId_); p && mq5::parseParam(*p, txt, n)) setOnce(editId_, n);
+            else MessageBeep(MB_ICONWARNING);
+        }
+        SetWindowLongPtrW(e, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(editOrig_));
+        RemovePropW(e, L"MQ5Editor");
+        DestroyWindow(e);
+        if (hwnd_) SetFocus(hwnd_);
+        invalidate();
+    }
+    static LRESULT CALLBACK editProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
+        auto* self = static_cast<Editor*>(GetPropW(h, L"MQ5Editor"));
+        if (!self) return DefWindowProcW(h, msg, wp, lp);
+        const WNDPROC orig = self->editOrig_;
+        switch (msg) {
+        case WM_GETDLGCODE: return DLGC_WANTALLKEYS | CallWindowProcW(orig, h, msg, wp, lp);
+        case WM_KEYDOWN:
+            if (wp == VK_RETURN) { self->closeEdit(true); return 0; }
+            if (wp == VK_ESCAPE) { self->closeEdit(false); return 0; }
+            break;
+        case WM_CHAR: if (wp == '\r' || wp == 27) return 0; break;   // no beep for Enter/Esc
+        case WM_KILLFOCUS: { LRESULT r = CallWindowProcW(orig, h, msg, wp, lp); if (self->edit_ == h) self->closeEdit(false); return r; }
+        default: break;
+        }
+        return CallWindowProcW(orig, h, msg, wp, lp);
+    }
+
     void pressButton(Btn b) {
         auto& L = controller_->local;
         switch (b) {
@@ -527,7 +595,9 @@ private:
             }
             return;
         }
-        const double perPx = ((keys & MK_SHIFT) ? 1.0 / 1500.0 : 1.0 / 240.0) / (k() / kBaseScale);
+        // Low sensitivity for accurate dialling: a full sweep takes 600 px of mouse travel at the default editor size
+        // (2.5x the old 240 px); Shift is 5x finer still. Scales with the editor so it feels the same at every size.
+        const double perPx = ((keys & MK_SHIFT) ? 1.0 / (5.0 * kDragFull) : 1.0 / kDragFull) / (k() / kBaseScale);
         const double d = dragHorizontal_ ? (px - dragStart_) * 1.4 : (dragStart_ - py);
         perform(gestureId_, dragValue_ + d * perPx);
     }
@@ -537,7 +607,7 @@ private:
         const int notches = delta / WHEEL_DELTA != 0 ? delta / WHEEL_DELTA : (delta > 0 ? 1 : -1);
         if (t.kind == Hit::Dial || t.kind == Hit::OvKnob) {
             const int s = steps(t.id);
-            setOnce(t.id, norm(t.id) + notches * (s > 0 ? 1.0 / s : ((keys & MK_SHIFT) ? 0.002 : 0.02)));
+            setOnce(t.id, norm(t.id) + notches * (s > 0 ? 1.0 / s : ((keys & MK_SHIFT) ? 0.001 : 0.005)));
         } else if (t.kind == Hit::OvDrop) {
             const int s = steps(t.id);
             if (s > 0) setOnce(t.id, std::clamp(norm(t.id) + (notches > 0 ? -1.0 : 1.0) / s, 0.0, 1.0));
@@ -913,6 +983,14 @@ private:
         case WM_TIMER: if (wp == kTimerId) self->onTimer(); return 0;
         case WM_LBUTTONDOWN: self->onDown(GET_X_LPARAM(lp), GET_Y_LPARAM(lp), wp, false); return 0;
         case WM_LBUTTONDBLCLK: self->onDown(GET_X_LPARAM(lp), GET_Y_LPARAM(lp), wp, true); return 0;
+        case WM_RBUTTONDOWN: self->onRightDown(GET_X_LPARAM(lp), GET_Y_LPARAM(lp)); return 0;
+        case WM_CTLCOLOREDIT:
+            if (reinterpret_cast<HWND>(lp) == self->edit_) {
+                HDC dc = reinterpret_cast<HDC>(wp);
+                SetTextColor(dc, RGB(236, 238, 242)); SetBkColor(dc, RGB(22, 24, 29));
+                return reinterpret_cast<LRESULT>(self->editBrush_);
+            }
+            break;
         case WM_MOUSEMOVE: self->onMove(GET_X_LPARAM(lp), GET_Y_LPARAM(lp), wp); return 0;
         case WM_LBUTTONUP: self->onUp(); return 0;
         case WM_MOUSELEAVE: if (self->hover_) { self->hover_ = 0; self->invalidate(); } return 0;
@@ -942,6 +1020,7 @@ private:
     ParamID hover_ = 0;
     int ovHover_ = -1;
     ParamID menuId_ = 0;
+    HWND edit_ = nullptr; ParamID editId_ = 0; WNDPROC editOrig_ = nullptr; HFONT editFont_ = nullptr; HBRUSH editBrush_ = nullptr;
     double ovAnim_ = 1.0;
     bool gesture_ = false, dragHorizontal_ = false; ParamID gestureId_ = 0; int dragStart_ = 0; double dragValue_ = 0;
     int overlay_ = -1, preset_ = 0, copiedFlash_ = 0, polledBank_ = 0;
