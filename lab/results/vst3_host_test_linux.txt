@@ -1,0 +1,9 @@
+  ok:   module loads, processor and controller instantiate
+  ok:   reported latency after setup 353 == D=353
+  ok:   plug-in output == headless engine, bit-exact (max diff 0)
+  ok:   processor state parses (2281 bytes)
+  ok:   state holds automated values
+  ok:   bypass parameter: settled output == raw input delayed by D (max diff 0)
+  ok:   display string 'Comp 25.0 %'
+  ok:   controller exposes 93 parameters
+PASSED (0 failures)

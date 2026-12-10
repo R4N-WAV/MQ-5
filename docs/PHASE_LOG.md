@@ -99,3 +99,26 @@ Interpretation:
 - Sporadic worst-case spikes (1–3 ms) appear equally in the control workload → environmental (VM scheduling), not engine-attributable.
 - **Confirmed on this machine:** maximum CLIP load at 176.4/192 kHz and 10 serial mixed instances exceed the deadline. Provisional D15 shares (40/320 µs ordinary, 133/1067 µs heavy) are exceeded by ~1.5–3×. The target CPU is estimated ~2–2.5× faster single-thread; final judgement requires the owner machine (T12 on target).
 - Remaining options need R4N decisions (see `docs/OWNER_QUESTIONS.md`).
+
+## Phase 5 · VST3 — verified on Linux (same wrapper code); Windows/FL **blocked** here
+Engine gate (§3.1) assessment before starting: T01–T11 pass standalone; T12 standalone measured (provisional VM);
+all seven functions (EQ, HP/LP, PUMP, COMP, EXPAND, CLIP, DECLIP) work through the harness; no confirmed numerical,
+RT-safety or crash defects. Open gap requiring target host/R4N: CPU at 176.4/192 kHz max CLIP (Q1) — gate kept open for T12.
+
+- SDK: Steinberg VST3 SDK v3.8.1_build_84 (`3cdf9ca`), base `fcf9da0`, pluginterfaces `4f547e8`, public.sdk `586dc5e`, cmake `054c914`; external checkout, not vendored.
+- Wrapper: `src/vst3/` native AudioEffect + EditController, `kDistributable`, permanent class IDs, vendor R4N, MQ-5, 0.1.0, Fx|EQ,
+  mono→mono and stereo→stereo only, kSample32/kSample64, zero-sample flush, null buses, in-place buffers, sample-accurate
+  IParamValueQueue points passed straight to the engine, process-context requirements (tempo, project music time, transport),
+  latency D, tail D+5F, state via wait-free triple buffer, kIsBypass on ParamID 4, display strings/typed entry from `param_text`.
+  View state and A/B snapshots live in controller (project-only) state.
+- Build: `cmake -S . -B build/vst3 -G Ninja -DCMAKE_BUILD_TYPE=Release -DMQ5_BUILD_VST3=ON -DMQ5_VST3_SDK_DIR=<sdk>` → `build/vst3/VST3/Release/MQ-5.vst3` (Linux x86_64 bundle).
+- **SDK validator (extensive, `-e`): 537 passed, 0 failed** — `lab/results/vst3_validator_linux.txt`.
+- **Host boundary test** (`mq5_vst3_host_test`, SDK hosting classes): latency 353 after setup; plug-in output bit-identical to the headless
+  engine with sample-accurate automation (float32, 256-sample blocks); state round trip; kIsBypass settled output == raw delayed D (0 diff);
+  display strings; 93 parameters — `lab/results/vst3_host_test_linux.txt`.
+- Defects found and fixed: (1) `setParamImmediate` before first `prepare()` wrote out of bounds (validator segfault) — engine now allocates
+  targets in its constructor; regression fixture added. (2) Global/band bypass and audition used exponential fades that only became exact
+  after ~104 ms — replaced by finite 5 ms raised-cosine ramps (exact after 240 samples at 48 kHz); fixture added.
+- **Not done here (blocked: no Windows toolchain/host in this container):** MSVC x64 build, Windows bundle
+  `MQ-5.vst3/Contents/x86_64-win/MQ-5.vst3`, version resource check, FL Studio 25 scan/automation/PDC/render/reopen (T13 host portion).
+  `resource/mq5.rc` and the `win-msvc-x64` preset are prepared but untested.

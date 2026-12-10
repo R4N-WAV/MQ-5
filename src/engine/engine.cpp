@@ -21,6 +21,12 @@ inline double raisedCos(double p) noexcept { return 0.5 - 0.5 * std::cos(kPi * s
 } // namespace
 
 // ------------------------------------------------------------------ prepare / reset
+Engine::Engine() {
+    table_ = &paramTable();
+    targetNorm_.assign(kParamCount, 0.0);
+    for (int i = 0; i < kParamCount; ++i) targetNorm_[size_t(i)] = toNormalized((*table_)[size_t(i)], (*table_)[size_t(i)].def);
+}
+
 bool Engine::prepare(const Config& cfg) {
     prepared_ = false;
     if (!supportedRate(cfg.rate) || cfg.maxBlock <= 0 || (cfg.channels != 1 && cfg.channels != 2)) return false;
@@ -30,12 +36,14 @@ bool Engine::prepare(const Config& cfg) {
     M_ = lp.M; H_ = lp.H; L0_ = lp.L0; D_ = lp.D;
     upDelayHost_ = (L0_ - 1) / 4;  // interpolator delay (L0-1)/2 at R = (L0-1)/4 host samples
 
-    targetNorm_.assign(kParamCount, 0.0);
+    // Parameters persist across re-preparation (rate change, suspend/resume): defaults only once.
+    const bool firstPrepare = targetNorm_.size() != size_t(kParamCount);
+    if (firstPrepare) targetNorm_.assign(kParamCount, 0.0);
     isContinuous_.assign(kParamCount, 0);
     for (int i = 0; i < kParamCount; ++i) {
         const auto& p = (*table_)[i];
         isContinuous_[i] = (p.map == MapKind::Linear || p.map == MapKind::Expo || p.map == MapKind::Bipolar) ? 1 : 0;
-        targetNorm_[i] = toNormalized(p, p.def);
+        if (firstPrepare) targetNorm_[i] = toNormalized(p, p.def);
     }
     frameLen_ = D_ + 8;
     frames_.assign(size_t(frameLen_) * kParamCount, 0.0);
@@ -69,7 +77,6 @@ bool Engine::prepare(const Config& cfg) {
     agFadeAlpha_ = onePoleAlpha(0.05, F_);
     agTickLen_ = int(std::lround(0.010 * F_));
     prepared_ = true;
-    initializeDefaults();
     reset();
     return true;
 }
@@ -122,19 +129,24 @@ void Engine::reset() noexcept {
                           &B.contain, &B.attack, &B.release, &B.fLogF, &B.fLogQ, &B.fAmt})
             s->v = s->target;
         B.offsetFrac = B.offsetTarget;
-        B.bypassW = B.bypassTarget;
+        B.bypassRamp.len = int(std::lround(0.005 * R_));
+        B.bypassRamp.jump(B.bypassTarget >= 0.5);
+        B.bypassW = B.bypassRamp.value();
         for (int c = 0; c < 2; ++c) B.expand[c].setup(R_, std::exp(B.logF.v));
     }
     const auto& T = *table_;
     inGain_.target = inGain_.v = toPhysical(T[paramIndex(pid::Input)], fr[paramIndex(pid::Input)]);
     outGain_.target = outGain_.v = toPhysical(T[paramIndex(pid::Output)], fr[paramIndex(pid::Output)]);
     bypassW_ = bypassTarget_ = fr[paramIndex(pid::Bypass)] >= 0.5 ? 1.0 : 0.0;
+    bypassRamp_.len = audRamp_.len = int(std::lround(0.005 * F_));
+    bypassRamp_.jump(bypassTarget_ >= 0.5);
+    audRamp_.jump(false);
     autoGainOn_ = fr[paramIndex(pid::AutoGain)] >= 0.5;
 }
 
 void Engine::initializeDefaults() noexcept {
-    if (!table_) table_ = &paramTable();
-    for (int i = 0; i < kParamCount; ++i) targetNorm_[i] = toNormalized((*table_)[i], (*table_)[i].def);
+    for (int i = 0; i < kParamCount; ++i) targetNorm_[size_t(i)] = toNormalized((*table_)[size_t(i)], (*table_)[size_t(i)].def);
+    immediateDirty_ = true;
 }
 
 void Engine::setParamImmediate(uint32_t id, double normalized) noexcept {

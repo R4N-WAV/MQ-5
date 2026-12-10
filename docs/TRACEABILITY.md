@@ -5,7 +5,7 @@ Owner status column records R4N sign-off; "—" means not yet requested.
 
 | ID | Requirement | Spec | Phase | Status | Evidence / result link | Owner | Rev |
 |---|---|---|---|---|---|---|---|
-| R01 | Identity, version, independent engine | D01,11,12 | 0–5,8 | **partial**: headless engine build verified; T13 pending | `CMakeLists.txt`, `docs/INVENTORY.md` | — | Phase 2 |
+| R01 | Identity, version, independent engine | D01,11,12 | 0–5,8 | **partial**: headless engine verified; Linux VST3 moduleinfo shows R4N / MQ-5 / 0.1.0 / Fx|EQ / permanent CIDs; validator 537/537; Windows binary pending | `lab/results/vst3_validator_linux.txt` | — | Phase 5 |
 | R02 | Analog warmth and bass definition | D03,17 | 1–4,7 | **partial**: T03 circuit residual verified; stack plots logged; listening pending | `docs/PHASE_LOG.md` T03 | listening pending | Phase 2 |
 | R03 | Musical EQ and edge filters | D04 | 1–4 | **verified (primitives)**: T01 response, resonance, reciprocal, slopes | T01 | — | Phase 2 |
 | R04 | Four modes and center | D01,10 | 2–5 | **verified (engine)**: T02 centre bit-identical, stored amounts per mode, pass retained | T02 | — | Phase 3 |
@@ -22,7 +22,7 @@ Owner status column records R4N sign-off; "—" means not yet requested.
 | R15 | Visualization truth, metering | D13 | 6–7 | pending | — | — | — |
 | R16 | Hardware appearance | D14 | 6–7 | blocked (Blender not available; palette decision owner) | — | palette pending | — |
 | R17 | CPU, numerics, stability | D11,15,16 | 2–7 | **partial**: numerics, stability, equivalence verified; CPU over provisional shares on test VM, deadline failures at 192 kHz max CLIP (owner CPU + Q1 pending) | T08 sweep, T10–T12, bench | Q1 | Phase 4 |
-| R18 | FL Studio and delivery | D12,16 | 5–8 | blocked (no Windows/FL in this environment) | — | — | — |
+| R18 | FL Studio and delivery | D12,16 | 5–8 | **blocked** for Windows/FL; Linux VST3 validator + host boundary test verified | `lab/results/vst3_*_linux.txt` | — | Phase 5 |
 
 ## Test status
 
@@ -40,6 +40,6 @@ Owner status column records R4N sign-off; "—" means not yet requested.
 | T10 | verified | |
 | T11 | verified | ASan/UBSan clean |
 | T12 | partial | standalone measured (provisional VM); deadline failure 192 kHz max CLIP; target-host run pending |
-| T13 | blocked | Windows host |
+| T13 | partial | validator 537/537 and host boundary test pass on Linux build; FL Studio/Windows blocked |
 | T14–T15 | pending / blocked | interface |
 | T16 | blocked | owner listening |

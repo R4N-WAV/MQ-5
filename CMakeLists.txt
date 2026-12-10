@@ -23,7 +23,7 @@ target_include_directories(mq5_math INTERFACE src)
 add_library(mq5_dsp INTERFACE)
 target_link_libraries(mq5_dsp INTERFACE mq5_math)
 
-add_library(mq5_engine STATIC src/engine/params.cpp src/engine/engine.cpp src/engine/engine_line.cpp src/engine/state.cpp)
+add_library(mq5_engine STATIC src/engine/params.cpp src/engine/param_text.cpp src/engine/engine.cpp src/engine/engine_line.cpp src/engine/state.cpp)
 target_link_libraries(mq5_engine PUBLIC mq5_dsp)
 mq5_warnings(mq5_engine)
 
@@ -58,8 +58,40 @@ if(MQ5_BUILD_TESTS)
 endif()
 
 if(MQ5_BUILD_VST3)
+  # Phase 5: native VST3 wrapper around the verified engine. The SDK is pinned externally
+  # (docs/DEPENDENCIES.md) and is not vendored in this repository.
   if(NOT MQ5_VST3_SDK_DIR)
     message(FATAL_ERROR "MQ5_BUILD_VST3 requires -DMQ5_VST3_SDK_DIR=<pinned vst3sdk checkout>")
   endif()
-  message(FATAL_ERROR "VST3 target is gated behind the Phase 4 engine acceptance gate (Master Prompt 3.1)")
+  set(SMTG_ENABLE_VST3_PLUGIN_EXAMPLES OFF CACHE BOOL "" FORCE)
+  set(SMTG_ENABLE_VSTGUI_SUPPORT OFF CACHE BOOL "" FORCE)
+  set(SMTG_ENABLE_VST3_HOSTING_EXAMPLES OFF CACHE BOOL "" FORCE)  # editorhost/audiohost not needed
+  set(SMTG_CREATE_PLUGIN_LINK OFF CACHE BOOL "" FORCE)             # never touch an installed plug-in
+  set(SMTG_RUN_VST_VALIDATOR OFF CACHE BOOL "" FORCE)              # run explicitly (logged) instead
+  add_subdirectory(${MQ5_VST3_SDK_DIR} ${CMAKE_BINARY_DIR}/vst3sdk EXCLUDE_FROM_ALL)
+  smtg_enable_vst3_sdk()
+  # SDK validator only (T13), built from the pinned SDK sources.
+  if(NOT TARGET validator)
+    set(SDK_ROOT ${MQ5_VST3_SDK_DIR})
+    add_subdirectory(${MQ5_VST3_SDK_DIR}/public.sdk/samples/vst-hosting/validator ${CMAKE_BINARY_DIR}/validator EXCLUDE_FROM_ALL)
+  endif()
+  smtg_add_vst3plugin(MQ5_VST3 PACKAGE_NAME "MQ-5"
+    SOURCES_LIST src/vst3/mq5_factory.cpp src/vst3/mq5_processor.cpp src/vst3/mq5_controller.cpp)
+  target_include_directories(MQ5_VST3 PRIVATE src)
+  target_link_libraries(MQ5_VST3 PRIVATE sdk mq5_engine)
+  if(WIN32)
+    target_sources(MQ5_VST3 PRIVATE resource/mq5.rc)
+  endif()
+  if(NOT MSVC)
+    set_target_properties(mq5_engine PROPERTIES POSITION_INDEPENDENT_CODE ON)
+  endif()
+  if(NOT TARGET sdk_hosting)
+    smtg_create_public_sdk_hosting_target()
+  endif()
+  add_executable(mq5_vst3_host_test lab/tools/vst3_host_test.cpp
+    ${MQ5_VST3_SDK_DIR}/public.sdk/source/common/memorystream.cpp
+    ${MQ5_VST3_SDK_DIR}/public.sdk/source/vst/hosting/module.cpp
+    ${MQ5_VST3_SDK_DIR}/public.sdk/source/vst/hosting/module_linux.cpp)
+  target_include_directories(mq5_vst3_host_test PRIVATE src lab)
+  target_link_libraries(mq5_vst3_host_test PRIVATE sdk_hosting mq5_engine ${CMAKE_DL_LIBS})
 endif()

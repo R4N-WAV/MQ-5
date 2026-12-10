@@ -94,12 +94,12 @@ SoundSnapshot defaultSound() {
 }
 PluginState defaultState() { PluginState p; p.bank[0] = p.bank[1] = defaultSound(); return p; }
 
-std::vector<uint8_t> serializeState(const PluginState& s) {
+std::vector<uint8_t> serializeState(const PluginState& s, bool includeView) {
     Writer w;
     writeSound(w, TBankA, s.bank[0]);
     writeSound(w, TBankB, s.bank[1]);
     { const size_t at = w.beginRecord(TActive, 0); w.u8(uint8_t(s.activeBank)); w.endRecord(at); }
-    { const size_t at = w.beginRecord(TView, kOptional); w.u8(s.view.spectrumVisible ? 1 : 0); w.u8(uint8_t(s.view.rangeIdx)); w.f64(s.view.scale); w.endRecord(at); }
+    if (includeView) { const size_t at = w.beginRecord(TView, kOptional); w.u8(s.view.spectrumVisible ? 1 : 0); w.u8(uint8_t(s.view.rangeIdx)); w.f64(s.view.scale); w.endRecord(at); }
     return frame(w.b);
 }
 

@@ -30,7 +30,7 @@ SoundSnapshot defaultSound();
 PluginState defaultState();
 
 /// Project state blob (sound banks + view). Little-endian MQ5S, schema 1, CRC32.
-std::vector<uint8_t> serializeState(const PluginState& s);
+std::vector<uint8_t> serializeState(const PluginState& s, bool includeView = true);
 /// Transactional: on failure `out` is untouched. migrations receives notes for skipped/missing fields.
 bool deserializeState(const uint8_t* data, size_t size, PluginState& out, std::string* error = nullptr,
                       std::vector<std::string>* migrations = nullptr);

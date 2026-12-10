@@ -109,3 +109,33 @@ MQ5_TEST("T10", "discrete transitions on a steady tone: no clicks (output slope 
     mq5test::note("max |dy| %.4f at %.0f (tone bound %.4f)", worst, double(at), natural);
     CHECK_LE(worst, natural * 1.15);
 }
+
+MQ5_TEST("T11", "lifecycle: parameters set before the first prepare survive prepare, re-prepare and rate change") {
+    Engine e;                                                       // never prepared
+    setPhys(e, pid::band(3) + pid::EqGain, 7.5);                     // regression: must not write out of bounds
+    Config c; c.rate = 48000; c.channels = 2; c.maxBlock = 256;
+    CHECK(e.prepare(c));
+    CHECK_NEAR(toPhysical(paramTable()[size_t(paramIndex(pid::band(3) + pid::EqGain))], e.paramNormalized(pid::band(3) + pid::EqGain)), 7.5, 1e-12);
+    c.rate = 96000; CHECK(e.prepare(c));
+    CHECK_NEAR(toPhysical(paramTable()[size_t(paramIndex(pid::band(3) + pid::EqGain))], e.paramNormalized(pid::band(3) + pid::EqGain)), 7.5, 1e-12);
+    CHECK(e.latency() == unsigned(latencyPlan(96000).D));
+    c.rate = 32000; CHECK(!e.prepare(c));                            // unsupported: clear failure
+}
+
+MQ5_TEST("T02", "bypass engaged mid-stream: exactly raw from D+240 samples (5 ms finite ramp at 48 kHz), no step") {
+    const double F = 48000;
+    auto e = makeEngine(F);
+    setPhys(*e, pid::band(3) + pid::EqGain, 9.0);
+    e->reset();
+    Buf in = sine(F, 500, 0.5, 20000);
+    const long long t0 = 6000;
+    const auto out = run(*e, in, {{t0, pid::Bypass, 1.0}}, {100});
+    const long long D = e->latency();
+    bool exact = true;
+    for (long long i = t0 + D + 240; i < 20000; ++i) exact = exact && out[0][size_t(i)] == in[0][size_t(i - D)];
+    CHECK(exact);
+    double step = 0;
+    for (long long i = t0 + D - 5; i < t0 + D + 250; ++i) step = std::max(step, std::fabs(out[0][size_t(i)] - out[0][size_t(i - 1)]));
+    mq5test::note("max per-sample change across the bypass ramp %.4f (tone slope bound %.4f)", step, 0.5 * 2 * M_PI * 500 / F * 2.9);
+    CHECK_LE(step, 0.5 * 2 * M_PI * 500 / F * 2.9);   // wet is +9 dB: slope up to ~2.8x the dry tone
+}

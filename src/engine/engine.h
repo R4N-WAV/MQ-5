@@ -18,6 +18,17 @@ namespace mq5 {
 
 struct Config { double rate{48000}; int maxBlock{4096}; int channels{2}; };
 
+/// Finite raised-cosine ramp between 0 and 1 (exact endpoints, fixed length): B-class and audition fades.
+struct Ramp {
+    int pos{0}, len{1}; int dir{0};
+    double value() const noexcept { return pos <= 0 ? 0.0 : (pos >= len ? 1.0 : 0.5 - 0.5 * std::cos(3.14159265358979323846 * double(pos) / len)); }
+    void set(bool on) noexcept { dir = on ? 1 : -1; }
+    void jump(bool on) noexcept { pos = on ? len : 0; dir = 0; }
+    double tick() noexcept { if (dir > 0 && pos < len) ++pos; else if (dir < 0 && pos > 0) --pos; return value(); }
+    bool atZero() const noexcept { return pos == 0; }
+    bool atOne() const noexcept { return pos >= len; }
+};
+
 struct Transport {
     bool playing{false};
     bool tempoValid{false};
@@ -51,6 +62,7 @@ struct Meters {
 
 class Engine {
 public:
+    Engine();   // allocates parameter targets with defaults (valid before prepare)
     bool prepare(const Config& cfg);
     void reset() noexcept;
     unsigned latency() const noexcept { return unsigned(D_); }
@@ -113,6 +125,7 @@ private:
         Smooth logF, logQ, eqGain, pumpDepth, compAmt, clipAmt, makeup, softness, contain, attack, release;
         double offsetFrac{}, offsetTarget{};
         double bypassW{0.0}, bypassTarget{0.0}; // 1 = bypassed
+        Ramp bypassRamp{};
         // F-rate declip controls
         Smooth fLogF, fLogQ, fAmt;
         // detectors (per lane, shared across slots so history stays warm)
@@ -201,6 +214,7 @@ private:
     // F-rate smoothers
     Smooth inGain_, outGain_;
     double bypassW_{0.0};
+    Ramp bypassRamp_{}, audRamp_{};
     // auto gain
     dsp::KWeight kDry_[2], kWet_[2];
     double eDry_{}, eWet_{}, agAlpha_{}, agSmooth_{}, agSmoothAlpha_{}, agTarget_{}, agApplied_{0.0}, agFadeAlpha_{};

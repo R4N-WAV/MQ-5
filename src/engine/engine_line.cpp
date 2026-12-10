@@ -256,18 +256,16 @@ void Engine::processHostSample(const double in[2], double out[2]) noexcept {
     const double gOut = dbToGain(outGain_.v), gAG = agApplied_ == 0.0 ? 1.0 : dbToGain(agApplied_);
     // audition fades (5 ms), one at a time
     {
+        // finite 5 ms fades; a change of band/kind fades out fully before switching
         const bool want = audReqKind_ != AuditionKind::None && audReqBand_ >= 0 && audReqBand_ < kBands;
         const bool same = want && audReqBand_ == audBand_ && audReqKind_ == audKind_;
-        const double aA = aB_;
-        if (same) { audW_ += aA * (1.0 - audW_); if (1.0 - audW_ < 1e-9) audW_ = 1.0; }
-        else {
-            audW_ += aA * (0.0 - audW_);
-            if (audW_ < 1e-9) { audW_ = 0.0; audBand_ = want ? audReqBand_ : -1; audKind_ = want ? audReqKind_ : AuditionKind::None; }
-        }
+        audRamp_.set(same);
+        audW_ = audRamp_.tick();
+        if (!same && audRamp_.atZero()) { audBand_ = want ? audReqBand_ : -1; audKind_ = want ? audReqKind_ : AuditionKind::None; }
     }
     // global bypass (5 ms, exact endpoints)
-    bypassW_ += aB_ * (bypassTarget_ - bypassW_);
-    if (std::fabs(bypassTarget_ - bypassW_) < 1e-9) bypassW_ = bypassTarget_;
+    bypassRamp_.set(bypassTarget_ >= 0.5);
+    bypassW_ = bypassRamp_.tick();   // finite 5 ms raised cosine: exactly raw once complete
     for (int c = 0; c < nc; ++c) {
         double y = wet[c] * gAG * gOut;
         if (audW_ > 0.0) y = (1.0 - audW_) * y + audW_ * mon[c] * gOut;
@@ -299,11 +297,12 @@ void Engine::lineTick(double io[2], double mon[2]) noexcept {
                         B.makeup.v == B.makeup.target && B.softness.v == B.softness.target && B.contain.v == B.contain.target &&
                         B.attack.v == B.attack.target && B.release.v == B.release.target && B.offsetFrac == B.offsetTarget;
         }
-        B.bypassW += aG_ * (B.bypassTarget - B.bypassW);
-        if (std::fabs(B.bypassTarget - B.bypassW) < 1e-9) {
-            if (B.bypassW != B.bypassTarget && B.bypassTarget == 0.0)
+        {   // B class: finite 5 ms raised-cosine band bypass with exact endpoints
+            const bool wasFull = B.bypassRamp.atOne();
+            B.bypassRamp.set(B.bypassTarget >= 0.5);
+            B.bypassW = B.bypassRamp.tick();
+            if (wasFull && !B.bypassRamp.atOne())   // leaving full bypass: frozen lanes restart at DC steady state
                 for (auto& s : B.slot) for (auto& l : s.lane) l.fresh = 0xFFFFFFFFu;
-            B.bypassW = B.bypassTarget;
         }
         if (B.xfActive) {
             ++B.xfPos;
