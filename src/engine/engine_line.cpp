@@ -8,9 +8,9 @@ namespace {
 enum FreshBit : unsigned { kPass = 1, kEq = 2, kDyn = 4, kClipTap = 8, kCont = 16, kDecl = 32, kSolo = 64, kThick = 256 };
 inline double raisedCos(double p) noexcept { return 0.5 - 0.5 * std::cos(kPi * std::clamp(p, 0.0, 1.0)); }
 inline void cellDC(dsp::Cell& c, double x) noexcept { c.s1 = 0.0; c.s2 = x; }
-inline bool sameFrame(const double* a, std::vector<double>& cache) noexcept {
-    if (std::memcmp(a, cache.data(), sizeof(double) * cache.size()) == 0) return true;
-    std::memcpy(cache.data(), a, sizeof(double) * cache.size());
+inline bool sameVersion(long long v, long long& applied) noexcept {
+    if (v == applied) return true;
+    applied = v;
     return false;
 }
 } // namespace
@@ -48,10 +48,13 @@ void Engine::process(const T* const* in, T* const* out, int n, const ParamEvent*
             int e = curEv_[active_[a]];
             while (nextSame_[e] >= 0) e = nextSame_[e];
             targetNorm_[active_[a]] = clamp01(ev[e].value);
+            immediateDirty_ = true;
         }
     }
     for (int i = 0; i < n; ++i) {
         // ---- parameter frame at source time t_
+        bool changed = immediateDirty_;
+        immediateDirty_ = false;
         for (int a = 0; a < nActive; ++a) {
             const int p = active_[a];
             const int e = curEv_[p];
@@ -61,12 +64,14 @@ void Engine::process(const T* const* in, T* const* out, int n, const ParamEvent*
             double v;
             if (isContinuous_[p] && i < off) v = rampV0_[p] + (v1 - rampV0_[p]) * double(i - rampT0_[p]) / double(off - rampT0_[p]);
             else v = i >= off ? v1 : rampV0_[p];
-            targetNorm_[p] = v;
+            if (targetNorm_[p] != v) { targetNorm_[p] = v; changed = true; }
             if (i >= off) {
                 rampV0_[p] = v1; rampT0_[p] = off;
                 curEv_[p] = nextSame_[e] >= 0 ? lastOf(nextSame_[e]) : -1;
             }
         }
+        if (changed) ++verCounter_;
+        frameVer_[size_t(t_ % frameLen_)] = verCounter_;
         std::memcpy(&frames_[size_t(t_ % frameLen_) * kParamCount], targetNorm_.data(), sizeof(double) * kParamCount);
         transportAdvance(tr, i);
         // ---- audio (read all inputs before any in-place write)
@@ -105,7 +110,7 @@ void Engine::processHostSample(const double in[2], double out[2]) noexcept {
 
     // ---- C0: restored input
     const double* fr0 = frameAt(t - H_);
-    if (!sameFrame(fr0, applied0_)) {
+    if (!sameVersion(frameVer_[size_t(std::max(0LL, t - H_) % frameLen_)], applied0_)) {
         applyDeclipFrame(fr0);
         inGain_.target = toPhysical((*table_)[paramIndex(pid::Input)], fr0[paramIndex(pid::Input)]);
         inGain_.alpha = aGF_; inGain_.snap = 1e-12 * 48;
@@ -177,12 +182,22 @@ void Engine::processHostSample(const double in[2], double out[2]) noexcept {
     // ---- C1: line controls
     const long long c1 = t - H_ - upDelayHost_;
     const double* fr1 = frameAt(c1);
-    if (!sameFrame(fr1, applied1_)) applyFrameToBands(fr1, true);
+    if (!sameVersion(frameVer_[size_t(std::max(0LL, c1) % frameLen_)], applied1_)) applyFrameToBands(fr1, true);
     // clip overlap geometry at absolute 128-sample ticks
     {
+        // Recompute only when the geometry changed (D05); otherwise W stays and needs no interpolation.
         int nClip = 0;
         for (auto& B : bands_) nClip += B.slot[B.cur].cfg.mode == int(Mode::CLIP);
-        if (nClip >= 2 && (t & 127) == 0) updateClipWeights();
+        if ((t & 127) == 0) {
+            bool changed = false;
+            for (auto& B : bands_) {
+                const Cfg& c = B.slot[B.cur].cfg;
+                const int key = c.mode | (c.shape << 2) | (c.route << 3);
+                if (B.logF.v != B.wKeyF || B.logQ.v != B.wKeyQ || key != B.wKeyCfg) { changed = true; B.wKeyF = B.logF.v; B.wKeyQ = B.logQ.v; B.wKeyCfg = key; }
+            }
+            if (nClip >= 2 && (changed || wDirty_)) { updateClipWeights(); wDirty_ = false; }
+            else { Wprev_ = W_; if (changed) wDirty_ = true; }
+        }
     }
     // transport stamp for this source time
     const TStamp ts = c1 >= 0 ? tRing_[size_t(c1 % frameLen_)] : TStamp{0, 120, 0, 1};
@@ -202,7 +217,7 @@ void Engine::processHostSample(const double in[2], double out[2]) noexcept {
 
     // ---- C3: output stage
     const double* fr3 = frameAt(t - D_);
-    if (!sameFrame(fr3, applied3_)) {
+    if (!sameVersion(frameVer_[size_t(std::max(0LL, t - D_) % frameLen_)], applied3_)) {
         outGain_.target = toPhysical((*table_)[paramIndex(pid::Output)], fr3[paramIndex(pid::Output)]);
         outGain_.alpha = aGF_; outGain_.snap = 1e-12 * 48;
         autoGainOn_ = fr3[paramIndex(pid::AutoGain)] >= 0.5;
@@ -271,12 +286,18 @@ void Engine::lineTick(double io[2], double mon[2]) noexcept {
     // ---- per band control smoothing, transitions, coefficients
     for (int b = 0; b < kBands; ++b) {
         auto& B = bands_[b];
-        B.logF.tick(); B.logQ.tick(); B.eqGain.tick(); B.pumpDepth.tick(); B.compAmt.tick(); B.clipAmt.tick();
-        B.makeup.tick(); B.softness.tick(); B.contain.tick(); B.attack.tick(); B.release.tick();
-        {   // circular offset smoothing
-            double d = B.offsetTarget - B.offsetFrac;
-            d -= std::round(d);
-            B.offsetFrac = std::fabs(d) < 1e-12 ? B.offsetTarget : B.offsetFrac + aFQ_ * d;
+        if (!B.settled) {
+            B.logF.tick(); B.logQ.tick(); B.eqGain.tick(); B.pumpDepth.tick(); B.compAmt.tick(); B.clipAmt.tick();
+            B.makeup.tick(); B.softness.tick(); B.contain.tick(); B.attack.tick(); B.release.tick();
+            {   // circular offset smoothing
+                double d = B.offsetTarget - B.offsetFrac;
+                d -= std::round(d);
+                B.offsetFrac = std::fabs(d) < 1e-12 ? B.offsetTarget : B.offsetFrac + aFQ_ * d;
+            }
+            B.settled = B.logF.v == B.logF.target && B.logQ.v == B.logQ.target && B.eqGain.v == B.eqGain.target &&
+                        B.pumpDepth.v == B.pumpDepth.target && B.compAmt.v == B.compAmt.target && B.clipAmt.v == B.clipAmt.target &&
+                        B.makeup.v == B.makeup.target && B.softness.v == B.softness.target && B.contain.v == B.contain.target &&
+                        B.attack.v == B.attack.target && B.release.v == B.release.target && B.offsetFrac == B.offsetTarget;
         }
         B.bypassW += aG_ * (B.bypassTarget - B.bypassW);
         if (std::fabs(B.bypassTarget - B.bypassW) < 1e-9) {
@@ -417,10 +438,12 @@ void Engine::lineTick(double io[2], double mon[2]) noexcept {
             if (nc == 1) {
                 if (dsp::routeAvailableMono(dsp::Route(cc.route))) { const double tv = tap(0, ana[0]); bp[0] = tv * tv; wp[0] = ana[0] * ana[0]; }
             } else if (cc.route == int(dsp::Route::Stereo)) {
+                // Linked stereo: one detector driven by the mean of both lane powers. Both lanes
+                // would receive identical inputs, so a single state is exact (lane 1 copies it).
                 const double tl = tap(0, ana[0]), tr = tap(1, ana[1]);
-                bp[0] = bp[1] = 0.5 * (tl * tl + tr * tr);
-                wp[0] = wp[1] = 0.5 * (ana[0] * ana[0] + ana[1] * ana[1]);
-                nl = 2;
+                bp[0] = 0.5 * (tl * tl + tr * tr);
+                wp[0] = 0.5 * (ana[0] * ana[0] + ana[1] * ana[1]);
+                nl = 1;
             } else {
                 const auto a = dsp::routeVector(dsp::Route(cc.route));
                 const double s = dsp::detectorScale(dsp::Route(cc.route));
@@ -520,17 +543,16 @@ void Engine::lineTick(double io[2], double mon[2]) noexcept {
             const bool clipMode = B.slot[B.cur].cfg.mode == int(Mode::CLIP) || (B.xfActive && B.slot[1 - B.cur].cfg.mode == int(Mode::CLIP));
             const double a = clipMode && B.bypassW < 1.0 ? std::max(0.0, -B.clipAmt.v) : 0.0;
             // delay a and containment by the stage latency so they belong to the tap's time
+            B.aNonZero += (a != 0.0) - (B.aRing[size_t(B.ringPos)] != 0.0);
             B.aRing[size_t(B.ringPos)] = a; B.cRing[size_t(B.ringPos)] = B.contain.v;
             B.ringPos = (B.ringPos + 1) % int(B.aRing.size());
             B.aDel = B.aRing[size_t(B.ringPos)]; B.cDel = B.cRing[size_t(B.ringPos)];
             aCur[b] = B.aDel;
             any = any || a > 0.0 || B.aDel > 0.0;
             if (!clipMode) continue;
-            const bool idleNow = a == 0.0;
-            bool allIdle = idleNow;
-            for (double v : B.aRing) allIdle = allIdle && v == 0.0;
+            const bool allIdle = B.aNonZero == 0;
             if (allIdle) {
-                if (!B.clipIdle) { for (int s = 0; s < 2; ++s) for (int l = 0; l < 2; ++l) clipStage(b, s, l).reset(); B.clipIdle = true; }
+                if (!B.clipIdle) { for (int s = 0; s < 2; ++s) clipStage(b, s).reset(); B.clipIdle = true; }
                 continue;
             }
             B.clipIdle = false;
@@ -548,7 +570,8 @@ void Engine::lineTick(double io[2], double mon[2]) noexcept {
                 }
                 const double wgt = B.aDel / std::max(1.0, den);
                 const double a = std::max(0.0, -B.clipAmt.v);
-                const double Tth = std::pow(10.0, (-3.0 - 33.0 * a) / 20.0);
+                if (a != B.tthKey) { B.tthKey = a; B.tth = std::pow(10.0, (-3.0 - 33.0 * a) / 20.0); }
+                const double Tth = B.tth;
                 const auto knee = dsp::Knee::fromSoftness(B.softness.v);
                 const double bC = B.cDel;
                 double contrib[2] = {0, 0};
@@ -569,20 +592,20 @@ void Engine::lineTick(double io[2], double mon[2]) noexcept {
                         if (shelfSel) { const auto o = l.contOne.tick(c, B.onePoleU); return (1.0 - bC) * c + bC * (b == 0 ? o.lo : o.hi); }
                         return (1.0 - bC) * c + bC * l.contTap.tick(c, B.crea);
                     };
-                    auto run = [&](int lane, double v) {
-                        Lane& l = S.lane[size_t(lane)];
-                        const double r = clipStage(b, si, lane).tick(selTap(l, v), Tth, knee);
-                        return contain(l, r);
-                    };
-                    if (nc == 1) {
-                        if (dsp::routeAvailableMono(dsp::Route(S.cfg.route))) contrib[0] += ws * run(0, bus[0]);
-                    } else if (S.cfg.route == int(dsp::Route::Stereo)) {
-                        contrib[0] += ws * run(0, bus[0]); contrib[1] += ws * run(1, bus[1]);
-                    } else {
-                        const auto av = dsp::routeVector(dsp::Route(S.cfg.route));
-                        const double r = run(0, av.l * bus[0] + av.r * bus[1]);
-                        contrib[0] += ws * av.l * r; contrib[1] += ws * av.r * r;
-                    }
+                    // taps for both lanes, one 2-lane stage call, then per-lane containment
+                    double tv[2] = {0.0, 0.0}, rv[2];
+                    const int route = S.cfg.route;
+                    const bool stereoRoute = nc == 2 && route == int(dsp::Route::Stereo);
+                    const auto av = dsp::routeVector(dsp::Route(route));
+                    const bool active = nc == 1 ? dsp::routeAvailableMono(dsp::Route(route)) : true;
+                    if (!active) continue;
+                    if (nc == 1) tv[0] = selTap(S.lane[0], bus[0]);
+                    else if (stereoRoute) { tv[0] = selTap(S.lane[0], bus[0]); tv[1] = selTap(S.lane[1], bus[1]); }
+                    else tv[0] = selTap(S.lane[0], av.l * bus[0] + av.r * bus[1]);
+                    clipStage(b, si).tick(tv, Tth, knee, rv);
+                    if (nc == 1) contrib[0] += ws * contain(S.lane[0], rv[0]);
+                    else if (stereoRoute) { contrib[0] += ws * contain(S.lane[0], rv[0]); contrib[1] += ws * contain(S.lane[1], rv[1]); }
+                    else { const double r = contain(S.lane[0], rv[0]); contrib[0] += ws * av.l * r; contrib[1] += ws * av.r * r; }
                 }
                 for (int c = 0; c < nc; ++c) {
                     const double v = wgt * contrib[c];

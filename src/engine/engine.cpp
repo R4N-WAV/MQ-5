@@ -42,7 +42,7 @@ bool Engine::prepare(const Config& cfg) {
     firstEv_.assign(kParamCount, -1); curEv_.assign(kParamCount, -1); active_.assign(kParamCount, 0);
     rampV0_.assign(kParamCount, 0.0); rampT0_.assign(kParamCount, -1);
     nextSame_.assign(kMaxEvents, -1); evIdx_.assign(kMaxEvents, -1);
-    applied0_.assign(kParamCount, -1.0); applied1_.assign(kParamCount, -1.0); applied3_.assign(kParamCount, -1.0);
+    frameVer_.assign(size_t(D_ + 8), 0);
 
     const auto hMain = dsp::designHalfband(L0_);
     for (int c = 0; c < 2; ++c) {
@@ -56,6 +56,7 @@ bool Engine::prepare(const Config& cfg) {
         kDry_[c].setup(F_); kWet_[c].setup(F_);
     }
     magP_ = dsp::magneticParams(R_);
+    for (int k = 0; k < 128; ++k) wFreq_[size_t(k)] = 10.0 * std::pow(0.475 * F_ / 10.0, k / 127.0);
     opticA_ = dsp::OpticalCell::alphas(R_);
     for (auto& cs : clip_) cs.prepare();
     tRing_.assign(size_t(frameLen_), TStamp{0, 120, 0, 0});
@@ -99,9 +100,9 @@ void Engine::reset() noexcept {
     W_ = {}; Wprev_ = {}; wTick_ = -1;
     meters_ = {};
     for (auto& cs : clip_) cs.reset();
-    std::fill(applied0_.begin(), applied0_.end(), -1.0);
-    std::fill(applied1_.begin(), applied1_.end(), -1.0);
-    std::fill(applied3_.begin(), applied3_.end(), -1.0);
+    std::fill(frameVer_.begin(), frameVer_.end(), 0);
+    verCounter_ = 0; immediateDirty_ = false;
+    applied0_ = applied1_ = applied3_ = 0;   // frames already applied below (version 0)
 
     // Settle all controls exactly at current targets (fresh instance / reset).
     const double* fr = targetNorm_.data();
@@ -140,6 +141,7 @@ void Engine::setParamImmediate(uint32_t id, double normalized) noexcept {
     const int i = paramIndex(id);
     if (i < 0 || !std::isfinite(normalized)) return;
     targetNorm_[size_t(i)] = clamp01(normalized);
+    immediateDirty_ = true;
 }
 double Engine::paramNormalized(uint32_t id) const noexcept {
     const int i = paramIndex(id);
@@ -202,6 +204,7 @@ void Engine::applyFrameToBands(const double* fr, bool /*atR*/) noexcept {
         auto phys = [&](uint32_t off) { const int i = paramIndex(base + off); return toPhysical(T[i], fr[i]); };
         updateDiscrete(b, fr);
         const double f = phys(pid::Freq), q = phys(pid::Q);
+        B.settled = false;
         B.logF.target = std::log(f); B.logF.alpha = aFQ_; B.logF.snap = 1e-12;
         B.logQ.target = std::log(q); B.logQ.alpha = aFQ_; B.logQ.snap = 1e-12;
         auto set = [](Smooth& s, double tgt, double a, double range, bool center) {
@@ -242,14 +245,13 @@ double Engine::selectorCorner(int b) const noexcept { return effFreq(std::exp(ba
 void Engine::updateClipWeights() noexcept {
     // W_ij = cosine similarity of 128 log-spaced |C|^2 samples x routing overlap.
     std::array<std::array<double, 128>, kBands> mag{};
-    const double fmax = 0.475 * F_;
     for (int b = 0; b < kBands; ++b) {
         const auto& B = bands_[b];
         const auto& c = B.slot[B.cur].cfg;
         const double fc = selectorCorner(b), q = std::exp(B.logQ.v);
         const bool shelfTap = bandHasShape(b) && c.shape == 0;
         for (int k = 0; k < 128; ++k) {
-            const double f = 10.0 * std::pow(fmax / 10.0, k / 127.0);
+            const double f = wFreq_[size_t(k)];
             if (shelfTap) {
                 const auto H = b == 0 ? xfer::onePoleLow(f, R_, fc) : xfer::onePoleHigh(f, R_, fc);
                 mag[b][k] = std::norm(H);

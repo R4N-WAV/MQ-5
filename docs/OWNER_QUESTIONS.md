@@ -1,0 +1,23 @@
+# Open decisions for R4N
+
+Each item: the conflict, the evidence, and a recommendation. Independent work continues meanwhile.
+
+## Q1 · CPU headroom at high sample rates (CLIP nested 16F)
+**Conflict.** D08 fixes CLIP oversampling at 16F for every host rate. At 176.4/192 kHz this is 2.8–3.1 MHz per lane. On the test VM, five stereo CLIP bands at 192 kHz exceed the 2.67 ms deadline (p99 3.4 ms). At 48 kHz the same load is p99 3.6 ms of 10.7 ms.
+**Evidence.** `docs/PHASE_LOG.md` Phase 4. Converter quality at 48 kHz: worst alias −97.3 dBc, harmonic error ≤0.08 dB.
+**Options.**
+1. Keep 16F everywhere and measure on the i5-11600K first (may be sufficient: estimated 2–2.5× faster).
+2. *(Recommended if (1) fails)* Rate-dependent nesting that keeps the internal CLIP rate at ≥ 768 kHz (16×48k): 16F at 44.1/48k, 8F at 88.2/96k, 4F at 176.4/192k. Alias performance in absolute frequency is equivalent; PDC stays fixed for a given rate (re-prepare on rate change), and the CLIP pad would shrink at high rates. Requires an alias/IMD comparison at each rate before adoption.
+3. Ship an AVX2 (x86-64-v3) build with SSE2 fallback: bit-identical output, ~12–16 % faster in this test.
+
+## Q2 · Palette for the hardware renders (Phase 6, D14.3)
+Four material directions to be rendered with the same camera/geometry: midnight enamel + warm ivory, graphite + silver machining, brushed champagne aluminium, muted deep blue + white. **Blender is not available in this environment**, so renders are blocked here; selection is requested once the four renders exist.
+
+## Q3 · VST3 SDK license route
+The Steinberg VST3 SDK is dual-licensed (GPLv3 or Steinberg's proprietary agreement). Distributing a closed-source MQ-5 requires the proprietary agreement. Please confirm which route R4N uses before any distribution.
+
+## Q4 · Original R1 sketch file
+The uploaded `image.png` has the right size (1200×800) but a different SHA-256 than D14 lists. Please supply the original for reference sign-off.
+
+## Q5 · Listening
+All seed values (valve mix .04, COMP/EXPAND/DECLIP constants, factory listening candidates) are objective-verified only. Owner listening per D16 is pending; nothing is marked approved.

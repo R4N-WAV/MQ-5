@@ -138,6 +138,9 @@ private:
         // delayed clip controls (30 R) so weights/containment follow the tap's time
         std::array<double, dsp::ClipStage::kLatencyR + 1> aRing{}, cRing{}; int ringPos{};
         double aDel{}, cDel{};
+        int aNonZero{};                 // count of nonzero entries in aRing (exact idle test)
+        double tthKey{-1}, tth{1};      // cached clip threshold for the current amount
+        double wKeyF{-1}, wKeyQ{-1}; int wKeyCfg{-1};   // overlap geometry key
         bool clipIdle{true};
         double runW{1.0};
         double prevStampQ{}; bool havePrevStamp{false};
@@ -145,6 +148,7 @@ private:
         double thickMix[2]{};
         double eta{};
         dsp::CreativeTap dTap[2]; dsp::OnePole dOne[2];   // DECLIP residual selector at F (band level)
+        bool settled{false};   // all R-rate smoothers at target: their ticks are exact no-ops
     };
 
     // ---------------------------------------------------------------- helpers
@@ -175,14 +179,16 @@ private:
     // per-block event scratch (preallocated)
     std::vector<int> firstEv_, curEv_, nextSame_, evIdx_, active_;
     std::vector<double> rampV0_; std::vector<int> rampT0_;
-    std::vector<double> applied0_, applied1_, applied3_;   // last frame applied per consumer
+    std::vector<long long> frameVer_;                       // change version of each frame
+    long long verCounter_{0}; bool immediateDirty_{true};
+    long long applied0_{-1}, applied1_{-1}, applied3_{-1};  // last frame version applied per consumer
     static constexpr int kMaxEvents = 1 << 16;
     std::vector<unsigned char> isContinuous_;
     long long t_{};                                // absolute source sample index of next input
 
     std::array<Band, kBands> bands_{};               // heap-free: resettable without allocation
-    std::array<dsp::ClipStage, kBands * 4> clip_{};   // [band][slot][lane], prepared once
-    dsp::ClipStage& clipStage(int b, int s, int l) noexcept { return clip_[size_t((b * 2 + s) * 2 + l)]; }
+    std::array<dsp::ClipStageN<2>, kBands * 2> clip_{};   // [band][slot], both lanes, prepared once
+    dsp::ClipStageN<2>& clipStage(int b, int s) noexcept { return clip_[size_t(b * 2 + s)]; }
     // line
     dsp::Upsampler2 up_[2]; dsp::Downsampler2 down_[2], monDown_[2];
     double prevOdd_[2]{}, monPrevOdd_[2]{};
@@ -217,6 +223,8 @@ private:
     std::array<double, kBands> clipA_{}, declipA_{};
     std::array<std::array<double, kBands>, kBands> W_{}, Wprev_{};
     long long wTick_{-1}; int wInterp_{128};
+    std::array<double, 128> wFreq_{};   // log-spaced overlap grid (precomputed)
+    bool wDirty_{true};
     // control alphas
     double aG_{}, aFQ_{}, aI_{}, aP_{}, aGF_{}, aB_{};
     int xfLenR_{}, pumpXfMax_{};

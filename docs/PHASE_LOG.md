@@ -64,3 +64,38 @@ Fixture defect found and fixed: T10 originally used lone continuous points (part
 Defect found and fixed: COMP thickness DC-blocker tail now cleared at exact idle (D07.2).
 
 **Provisional benchmark (Xeon 2.1 GHz container, contaminated by a concurrent build; not owner CPU):** neutral 345 µs mean / 512 block; case C (5 CLIP bands) p99 12.9 ms > 10.67 ms deadline. **Engine gate 3.1 not met — Phase 4 optimization required.**
+
+## Phase 4 · Validate and optimize — verified (numerics, equivalence); CPU partially open
+Environment: same Linux container (Intel Xeon @2.1 GHz VM, 4 vCPU, shared). **Provisional — not the owner's i5-11600K.**
+
+### Optimizations (each against an oracle; engine renders compared with the pre-optimization build 111216d)
+| Change | Exactness evidence |
+|---|---|
+| Folded halfband (even phase = scaled delay; m/2 symmetric pairs) per D15 | vs direct-form oracle ≤6.1e-15 relative (T12); linearized latency/symmetry unchanged |
+| CLIP divided-difference reuse when T/knee unchanged | bit-identical (T12) |
+| CLIP quiescent skip + 64-sample replay on resume | bit-identical over 400k ticks incl. automation, softness 0/.5/1, 43% skipped (T12) |
+| 2-lane CLIP stage (stereo lanes vectorized, per-lane order unchanged) | bit-identical to two scalar stages (T12) |
+| Linked-stereo detector computed once | engine renders identical at 1e-16 level |
+| Settled-smoother flags; frame version counters; overlap weights only on geometry change; cached clip threshold; compile-time 33-tap kernels | engine renders vs 111216d: max |diff| ≤ 1.5e-14 on neutral 48k/44.1k, all 7 presets, DECLIP, five CLIP bands, M/S CLIP, coincident CLIP |
+| x86-64-v3 (AVX2) build experiment | bit-identical output; ~12–16 % faster mean on case C (not adopted: deployment decision) |
+
+### Converter / CLIP accuracy (T08 sweep, 48 kHz, hard knee, production isolated tap)
+f ∈ {997, 3001, 5003, 9973, 15013} Hz × drive {1.2, 2.3, 4.0}: worst in-band non-harmonic alias **−97.3 dBc**; worst in-band harmonic magnitude error vs 128× ideal **0.0825 dB** (15 kHz, ×4, the ADAA residual's HF shaping); 64× vs 128× oracle agree to 7.6e-13.
+
+### CPU (mq5_bench, 48 kHz unless stated; µs per callback)
+| Case | block 512 mean / p99 | block 64 mean / p99 |
+|---|---|---|
+| K control (fixed arithmetic, no engine) | — | 140 / 203–215, worst 1.36–1.56 ms, overruns 1–2 |
+| N silent | 274 / 563 | 35 / 76–82 |
+| N noise | 427 / 750 | 47–54 / 81–107 |
+| T mixed (B1 +1, B2 PUMP −5, B3 COMP −40 %, B4 EXPAND 25 %, B5 +1) | 1126 / 1712 | 98–100 / 160–163 |
+| C five CLIP 80 % | 2244 / 3634 (was 5705 / 12890) | 262–274 / 347–486 |
+| R five DECLIP 100 % | 751 / 1514 | 84–86 / 145–151 |
+| X toggles every 20 ms | 1574 / 2780 | 111–112 / 271–275 |
+
+Rate sweep, block 512, case C p99/deadline: 44.1k 0.35, 88.2k 0.65, 96k 0.50, **192k 1.07–1.44 (deadline failures on this VM)**. 10 serial instances of T at 48k/512: p99/deadline 1.24 (overruns).
+
+Interpretation:
+- Sporadic worst-case spikes (1–3 ms) appear equally in the control workload → environmental (VM scheduling), not engine-attributable.
+- **Confirmed on this machine:** maximum CLIP load at 176.4/192 kHz and 10 serial mixed instances exceed the deadline. Provisional D15 shares (40/320 µs ordinary, 133/1067 µs heavy) are exceeded by ~1.5–3×. The target CPU is estimated ~2–2.5× faster single-thread; final judgement requires the owner machine (T12 on target).
+- Remaining options need R4N decisions (see `docs/OWNER_QUESTIONS.md`).

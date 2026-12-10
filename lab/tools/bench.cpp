@@ -58,7 +58,25 @@ int main(int argc, char** argv) {
     std::printf("F=%.0f block=%d deadline=%.1f us, %d serial instance(s), %.0f s per case (PROVISIONAL machine)\n",
                 F, block, deadlineUs, instances, seconds);
     std::printf("case  input   mean_us  p50_us  p95_us  p99_us  p99.9_us  worst_us  p99/deadline  over\n");
+    if (cases.find('K') != std::string::npos) {
+        // Control: fixed arithmetic of comparable duration, timed identically. Spikes seen here
+        // are attributable to the environment (scheduler/VM), not to the engine.
+        const long blocks = long(seconds * F / block);
+        std::vector<double> times; volatile double sink = 0;
+        const long iters = std::atol(std::getenv("MQ5_CONTROL_ITERS") ? std::getenv("MQ5_CONTROL_ITERS") : "60000");
+        for (long b = 0; b < blocks; ++b) {
+            const auto t0 = std::chrono::steady_clock::now();
+            double a = 1.0;
+            for (long i = 0; i < iters; ++i) a = a * 0.999999 + 1e-9;
+            sink = sink + a;
+            const auto t1 = std::chrono::steady_clock::now();
+            if (b > 20) times.push_back(std::chrono::duration<double, std::micro>(t1 - t0).count());
+        }
+        const auto st = stats(times, deadlineUs);
+        std::printf("K     control%8.1f %7.1f %7.1f %7.1f %9.1f %9.1f %12.3f %5ld\n", st.mean, st.p50, st.p95, st.p99, st.p999, st.worst, st.p99 / deadlineUs, st.over);
+    }
     for (char c : cases) {
+        if (c == 'K') continue;
         for (int sig = 0; sig < (c == 'N' ? 2 : 1); ++sig) {
             std::vector<std::unique_ptr<Engine>> es;
             for (int k = 0; k < instances; ++k) { es.push_back(makeEngine(F, 2, block)); setupCase(*es.back(), c); es.back()->reset(); }

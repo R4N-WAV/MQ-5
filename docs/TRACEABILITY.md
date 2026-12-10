@@ -21,7 +21,7 @@ Owner status column records R4N sign-off; "—" means not yet requested.
 | R14 | Default analyzer, compact use | D10,13,14 | 5–7 | pending | — | — | — |
 | R15 | Visualization truth, metering | D13 | 6–7 | pending | — | — | — |
 | R16 | Hardware appearance | D14 | 6–7 | blocked (Blender not available; palette decision owner) | — | palette pending | — |
-| R17 | CPU, numerics, stability | D11,15,16 | 2–7 | **failed (CPU)**: numerics/stability pass, case C misses deadline on test machine | T10, T11, bench | — | Phase 3 |
+| R17 | CPU, numerics, stability | D11,15,16 | 2–7 | **partial**: numerics, stability, equivalence verified; CPU over provisional shares on test VM, deadline failures at 192 kHz max CLIP (owner CPU + Q1 pending) | T08 sweep, T10–T12, bench | Q1 | Phase 4 |
 | R18 | FL Studio and delivery | D12,16 | 5–8 | blocked (no Windows/FL in this environment) | — | — | — |
 
 ## Test status
@@ -35,11 +35,11 @@ Owner status column records R4N sign-off; "—" means not yet requested.
 | T05 | verified (engine) | host transport T13 pending |
 | T06 | verified (objective) | listening pending |
 | T07 | verified (objective) | listening pending |
-| T08 | partial | primitives + nested stage verified; 64×/128× sweep pending |
+| T08 | verified (objective) | sweep: alias ≤ −97.3 dBc, harmonics ≤ 0.08 dB, oracle 64×/128× converged |
 | T09 | verified (objective) | recordings/confusion table pending |
 | T10 | verified | |
 | T11 | verified | ASan/UBSan clean |
-| T12 | failed | CPU case C on test machine; Phase 4 |
+| T12 | partial | standalone measured (provisional VM); deadline failure 192 kHz max CLIP; target-host run pending |
 | T13 | blocked | Windows host |
 | T14–T15 | pending / blocked | interface |
 | T16 | blocked | owner listening |
