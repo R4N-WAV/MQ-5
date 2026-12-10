@@ -19,7 +19,7 @@ D_AMT, D_FRQ, D_Q = 100.0, 86.0, 78.0
 
 PALETTES = {
     # panel base, panel roughness, metallic, print colour, knob body, cap insert, cap metallic, anisotropic
-    "midnight": dict(panel=(0.016, 0.020, 0.032), rough=0.22, metal=0.0, coat=0.6, print=(0.80, 0.72, 0.55),
+    "midnight": dict(panel=(0.040, 0.052, 0.085), rough=0.22, metal=0.0, coat=0.6, print=(0.80, 0.72, 0.55),
                      knob=(0.012, 0.012, 0.013), cap=(0.012, 0.012, 0.013), capmetal=0.0, aniso=0.0, screw=(0.5, 0.5, 0.52)),
     "graphite": dict(panel=(0.040, 0.042, 0.045), rough=0.42, metal=0.35, coat=0.0, print=(0.78, 0.80, 0.82),
                      knob=(0.013, 0.013, 0.014), cap=(0.62, 0.63, 0.65), capmetal=1.0, aniso=0.6, screw=(0.6, 0.6, 0.62)),

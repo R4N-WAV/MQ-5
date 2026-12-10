@@ -182,5 +182,16 @@ Owner report: in FL Studio MQ-5 loaded on the master insert but showed only FL's
   `.previous`), v0.1.1 upgrade removes it and keeps v0.1.0 (353003c1…) in rollback, installed DLL passes 39/39,
   silent uninstall clean.
   Linux: CTest 16/16, validator 537/537, host test pass.
-- Installer `release/v0.1.1/MQ-5-0.1.1-win-x64-setup.exe`, SHA-256 `7dc923d5234e38cfed3ea821895a1eb1af8ca3523d20507e933ff8baa62be981`.
+- Installer `release/v0.1.1/MQ-5-0.1.1-win-x64-setup.exe`, SHA-256 `919869d5583c413afafa50e9a4029f9a0ab86101ee3d54ee64a82b581074a754`.
 - **Not done:** real Windows / FL Studio run (Wine is not Windows). Not code-signed.
+
+### v0.1.1 interface refinements (R4N feedback, 2026-12-10)
+- Panel brightness: midnight base raised from linear (0.016, 0.020, 0.032) to (0.040, 0.052, 0.085) ("Lighter 1" of the
+  study `docs/ui_proposals/MQ-5_panel_brightness_study.png`, chosen by R4N). Background re-rendered (48 samples); dial,
+  selector and lever sprites unchanged (shadow-catcher layers are independent of the panel colour).
+- Settings overlay redesigned as a floating panel anchored above the band's SETTINGS button with a pointer: vertical
+  gradient body, fine light top edge, dark outer edge, layered soft shadow, mode-coloured sheen, focus scrim; header with
+  mode lamp, band and mode name, band power (on/bypass) and close buttons; discrete settings as inset pill selectors with a
+  glowing selection; continuous settings as small rotary knobs with mode-coloured value rings; hover highlights; 150 ms
+  fade-and-rise on open; larger overlay type. Windows host test updated (overlay knob, pills, power, Esc, close): all pass,
+  also on the installed copy.

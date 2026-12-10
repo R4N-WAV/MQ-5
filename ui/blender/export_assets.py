@@ -92,7 +92,9 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("out"); ap.add_argument("--samples", type=int, default=48)
     ap.add_argument("--frames", type=int, default=181); ap.add_argument("--only", default="")
+    ap.add_argument("--panel", default="", help="override the panel base colour, linear 'r,g,b' (brightness studies)")
     a = ap.parse_args(sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else sys.argv[1:])
+    if a.panel: S.PALETTES[PALETTE]["panel"] = tuple(float(v) for v in a.panel.split(","))
     out = os.path.abspath(a.out); tmp = os.path.join(out, "tmp"); os.makedirs(tmp, exist_ok=True)
     meta = {}
 

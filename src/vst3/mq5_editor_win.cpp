@@ -156,9 +156,9 @@ struct ScaledStrip {
 };
 
 // ------------------------------------------------------------------ editor
-enum class Hit { None, Dial, Selector, SelectorLabel, Lever, Settings, Button, Preset, Range, OvSeg, OvToggle, OvSlider, OvClose, OvPanel };
+enum class Hit { None, Dial, Selector, SelectorLabel, Lever, Settings, Button, Preset, Range, OvSeg, OvToggle, OvKnob, OvClose, OvPanel };
 enum class Btn { AutoGain, Bypass, A, B, Copy, Scale, Spectrum };
-struct Target { Hit kind = Hit::None; ParamID id = 0; int band = -1; int index = 0; int count = 0; Btn btn = Btn::AutoGain; };
+struct Target { Hit kind = Hit::None; ParamID id = 0; int band = -1; int index = 0; int count = 0; Btn btn = Btn::AutoGain; int item = -1; };
 struct OvItem { Hit kind; ParamID id; double x, y, w, h; int index, count; std::wstring label; };
 
 class Editor final : public CPluginView, public IPlugViewContentScaleSupport {
@@ -264,7 +264,7 @@ private:
     void freeScaled() {
         bg_.reset();
         for (ScaledStrip* s : {&amt_, &frq_, &q_, &io_, &sel_, &lever_}) s->f.clear();
-        fSmall_.reset(); fRead_.reset(); fBold_.reset(); fTitle_.reset();
+        fSmall_.reset(); fRead_.reset(); fBold_.reset(); fTitle_.reset(); oLabel_.reset(); oValue_.reset(); oTitle_.reset();
     }
     void fonts() {
         G::FontFamily fam(L"Segoe UI");
@@ -272,6 +272,7 @@ private:
         auto mk = [&](double px, int style) { return std::make_unique<G::Font>(use, G::REAL(std::max(5.0, px * k())), style, G::UnitPixel); };
         fSmall_ = mk(9.0, G::FontStyleRegular); fRead_ = mk(9.5, G::FontStyleBold);
         fBold_ = mk(11.0, G::FontStyleBold); fTitle_ = mk(13.0, G::FontStyleBold);
+        oLabel_ = mk(12.5, G::FontStyleRegular); oValue_ = mk(12.5, G::FontStyleBold); oTitle_ = mk(17.0, G::FontStyleBold);
     }
     void invalidate() { if (hwnd_) InvalidateRect(hwnd_, nullptr, FALSE); }
 
@@ -353,38 +354,44 @@ private:
     std::wstring paramText(ParamID id) const { const auto* p = info(id); return p ? widen(mq5::formatParam(*p, norm(id))) : L""; }
 
     // ---------------------------------------------------------------- overlay layout (design units, hardware coords)
+    // A floating panel anchored above the band's SETTINGS button: header (band, mode, power, close), pill selectors
+    // for discrete settings, then a row of small rotary knobs for continuous ones.
+    static constexpr double kOvW = 372, kOvPad = 16, kOvRow = 36, kOvKnobCell = 96, kOvPointer = 10;
     std::vector<OvItem> overlayItems(double& ox, double& oy, double& ow, double& oh) const {
         using namespace mq5::pid;
         std::vector<OvItem> v;
         const int b = overlay_;
-        ow = 330; ox = std::clamp(kCols[b] - ow / 2, 16.0, kDesignW - 16 - ow); oy = 70;
-        double y = oy + 40;
-        const double lx = ox + 14, cx0 = ox + 96, cw = ow - 96 - 14;
+        ow = kOvW; ox = std::clamp(kCols[b] - ow / 2, 16.0, kDesignW - 16 - ow);
+        // lay out relative to oy = 0, then move the whole panel so it ends just above the SETTINGS button
+        double y = 52;
+        const double tx = ox + 96, tw = ow - 96 - kOvPad;
         auto seg = [&](const wchar_t* label, ParamID id, int count) {
-            v.push_back({Hit::None, id, lx, y, 80, 22, 0, 0, label});
-            for (int i = 0; i < count; ++i)
-                v.push_back({Hit::OvSeg, id, cx0 + cw * i / count + 1, y, cw / count - 2, 22, i, count, L""});
-            y += 30;
-        };
-        auto slider = [&](const wchar_t* label, ParamID id) {
-            v.push_back({Hit::None, id, lx, y, 80, 22, 0, 0, label});
-            v.push_back({Hit::OvSlider, id, cx0, y, cw, 22, 0, 0, L""});
-            y += 30;
+            v.push_back({Hit::None, id, ox + kOvPad, y, 76, 26, 0, 0, label});
+            for (int i = 0; i < count; ++i) v.push_back({Hit::OvSeg, id, tx + tw * i / count, y, tw / count, 26, i, count, L""});
+            y += kOvRow;
         };
         seg(L"Channel", bp(b, Channel), 5);
-        v.push_back({Hit::None, 0, lx, y, 80, 22, 0, 0, L"Band"});
-        v.push_back({Hit::OvToggle, bp(b, BandBypass), cx0, y, 90, 22, 0, 0, L"Bypass"});
-        y += 30;
         if (mq5::bandHasShape(b)) { seg(L"Shape", bp(b, Shape), 2); seg(L"Slope", bp(b, Slope), 4); }
+        std::vector<std::pair<const wchar_t*, ParamID>> knobs;
         switch (mode(b)) {
         case 1: seg(L"Rate", bp(b, Rate), 7); seg(L"Timing", bp(b, Timing), 3);
-                slider(L"Attack", bp(b, Attack)); slider(L"Release", bp(b, Release)); slider(L"Offset", bp(b, Offset)); break;
-        case 2: slider(L"Makeup", bp(b, Makeup)); break;
-        case 3: slider(L"Softness", bp(b, Softness)); slider(L"Containment", bp(b, Containment)); break;
+                knobs = {{L"Attack", bp(b, Attack)}, {L"Release", bp(b, Release)}, {L"Offset", bp(b, Offset)}}; break;
+        case 2: knobs = {{L"Makeup", bp(b, Makeup)}}; break;
+        case 3: knobs = {{L"Softness", bp(b, Softness)}, {L"Containment", bp(b, Containment)}}; break;
         default: break;
         }
-        oh = y - oy + 26;
-        v.push_back({Hit::OvClose, 0, ox + ow - 58, oy + 8, 50, 22, 0, 0, L"×  Esc"});
+        if (!knobs.empty()) {
+            y += 4;
+            const double x0 = ox + (ow - kOvKnobCell * double(knobs.size())) / 2;
+            for (size_t i = 0; i < knobs.size(); ++i)
+                v.push_back({Hit::OvKnob, knobs[i].second, x0 + kOvKnobCell * double(i), y, kOvKnobCell, 96, 0, 0, knobs[i].first});
+            y += 100;
+        }
+        oh = y + 6;
+        oy = kRowBtn - 12 - kOvPointer - oh;
+        for (auto& it : v) it.y += oy;
+        v.push_back({Hit::OvToggle, bp(b, BandBypass), ox + ow - 76, oy + 10, 26, 26, 0, 0, L"power"});
+        v.push_back({Hit::OvClose, 0, ox + ow - 42, oy + 10, 26, 26, 0, 0, L"close"});
         return v;
     }
     std::wstring segLabel(ParamID id, int i, int count) const {
@@ -403,11 +410,13 @@ private:
         if (overlay_ >= 0) {
             double ox, oy, ow, oh;
             const auto items = overlayItems(ox, oy, ow, oh);
-            for (const auto& it : items)
+            for (size_t i = 0; i < items.size(); ++i) {
+                const auto& it = items[i];
                 if (it.kind != Hit::None && x >= it.x && x < it.x + it.w && y >= it.y && y < it.y + it.h) {
-                    t.kind = it.kind; t.id = it.id; t.index = it.index; t.count = it.count; return t;
+                    t.kind = it.kind; t.id = it.id; t.index = it.index; t.count = it.count; t.item = int(i); return t;
                 }
-            if (x >= ox && x < ox + ow && y >= oy && y < oy + oh) { t.kind = Hit::OvPanel; return t; }
+            }
+            if (x >= ox && x < ox + ow && y >= oy && y < oy + oh + kOvPointer) { t.kind = Hit::OvPanel; return t; }
             t.kind = Hit::OvClose; return t;   // click outside closes the overlay
         }
         if (expanded() && yAbs >= kScrY0 && yAbs < kScrY0 + 22 && x >= kScrX0 && x < kScrX0 + 70) { t.kind = Hit::Range; return t; }
@@ -443,9 +452,9 @@ private:
         SetFocus(hwnd_);
         const Target t = hit(px, py);
         switch (t.kind) {
-        case Hit::Dial: case Hit::OvSlider:
+        case Hit::Dial: case Hit::OvKnob:
             if (dbl || (keys & MK_CONTROL)) { setOnce(t.id, defaultNorm(t.id)); return; }
-            beginGesture(t.id); dragHorizontal_ = t.kind == Hit::OvSlider;
+            beginGesture(t.id); dragHorizontal_ = false;
             dragStart_ = dragHorizontal_ ? px : py; dragValue_ = norm(t.id);
             SetCapture(hwnd_);
             return;
@@ -453,7 +462,7 @@ private:
         case Hit::SelectorLabel: setOnce(t.id, double(t.index) / 3.0); return;
         case Hit::Lever: case Hit::OvToggle: setOnce(t.id, norm(t.id) >= 0.5 ? 0.0 : 1.0); return;
         case Hit::OvSeg: setOnce(t.id, t.count > 1 ? double(t.index) / (t.count - 1) : 0.0); return;
-        case Hit::Settings: overlay_ = overlay_ == t.band ? -1 : t.band; invalidate(); return;
+        case Hit::Settings: overlay_ = overlay_ == t.band ? -1 : t.band; ovAnim_ = 0; invalidate(); return;
         case Hit::OvClose: overlay_ = -1; invalidate(); return;
         case Hit::Range: view().rangeIdx = (view().rangeIdx + 1) % 5; invalidate(); return;
         case Hit::Preset: stepPreset(t.index); return;
@@ -496,6 +505,8 @@ private:
         if (!gesture_ || GetCapture() != hwnd_) {
             const Target t = hit(px, py);
             const ParamID h = (t.kind == Hit::Dial && (t.id == mq5::pid::Input || t.id == mq5::pid::Output)) ? t.id : 0;
+            const int hi = overlay_ >= 0 ? t.item : -1;
+            if (hi != ovHover_) { ovHover_ = hi; invalidate(); }
             if (h != hover_) {
                 hover_ = h; invalidate();
                 if (h) { TRACKMOUSEEVENT tme{sizeof tme, TME_LEAVE, hwnd_, 0}; TrackMouseEvent(&tme); }
@@ -510,7 +521,7 @@ private:
     void onWheel(int px, int py, int delta, WPARAM keys) {
         const Target t = hit(px, py);
         const int notches = delta / WHEEL_DELTA != 0 ? delta / WHEEL_DELTA : (delta > 0 ? 1 : -1);
-        if (t.kind == Hit::Dial || t.kind == Hit::OvSlider) {
+        if (t.kind == Hit::Dial || t.kind == Hit::OvKnob) {
             const int s = steps(t.id);
             setOnce(t.id, norm(t.id) + notches * (s > 0 ? 1.0 / s : ((keys & MK_SHIFT) ? 0.002 : 0.02)));
         } else if (t.kind == Hit::Selector || t.kind == Hit::SelectorLabel) {
@@ -602,43 +613,186 @@ private:
             textAt(g, t, {x - float(60 * k()), y0 + float(2 * k()), float(120 * k()), float(16 * k())}, fBold_.get(), c);
         }
     }
+    G::Color accent(int b) const {
+        const double v = phys(amountId(b));
+        switch (mode(b)) {
+        case 1: return kPump;
+        case 2: return v > 0 ? kExpand : kComp;
+        case 3: return v > 0 ? kDeclip : kClip;
+        default: return G::Color(255, 226, 214, 186);
+        }
+    }
+    static G::Color withA(const G::Color& c, int a) { return G::Color(BYTE(std::clamp(a, 0, 255)), c.GetR(), c.GetG(), c.GetB()); }
+    static G::Color mix(const G::Color& c, const G::Color& d, double t) {
+        auto m = [&](int x, int y) { return BYTE(std::lround(x + (y - x) * t)); };
+        return G::Color(m(c.GetA(), d.GetA()), m(c.GetR(), d.GetR()), m(c.GetG(), d.GetG()), m(c.GetB(), d.GetB()));
+    }
+    void pill(G::GraphicsPath& p, const G::RectF& r) { roundRect(p, r, std::min(r.Height, r.Width) / 2); }
+    void ovKnob(G::Graphics& g, const OvItem& it, const G::Color& ac, bool hov) {
+        const float kk = float(k());
+        const float cx = X(it.x + it.w / 2), cy = Y(it.y + 16 + 26), rad = 22 * kk;
+        textAt(g, it.label, {X(it.x), Y(it.y - 2), float(it.w * kk), 18 * kk}, oLabel_.get(), hov ? kIvory : kDimIvory);
+        const double v = norm(it.id);
+        const bool bip = it.id % 100 == mq5::pid::Offset;
+        // track and value ring
+        G::Pen track(G::Color(255, 8, 11, 18), 4.5f * kk); track.SetStartCap(G::LineCapRound); track.SetEndCap(G::LineCapRound);
+        g.DrawArc(&track, cx - rad, cy - rad, 2 * rad, 2 * rad, 135.0f, 270.0f);
+        const float a0 = bip ? 270.0f : 135.0f, a1 = 135.0f + 270.0f * float(v);
+        if (std::fabs(a1 - a0) > 0.5f) {
+            G::Pen glow(withA(ac, 60), 9.0f * kk); glow.SetStartCap(G::LineCapRound); glow.SetEndCap(G::LineCapRound);
+            G::Pen val(ac, 4.5f * kk); val.SetStartCap(G::LineCapRound); val.SetEndCap(G::LineCapRound);
+            g.DrawArc(&glow, cx - rad, cy - rad, 2 * rad, 2 * rad, std::min(a0, a1), std::fabs(a1 - a0));
+            g.DrawArc(&val, cx - rad, cy - rad, 2 * rad, 2 * rad, std::min(a0, a1), std::fabs(a1 - a0));
+        }
+        // cap: shadow, body gradient, rim light, pointer
+        const float cr = 15.5f * kk;
+        G::SolidBrush sh(G::Color(110, 0, 0, 0)); g.FillEllipse(&sh, cx - cr, cy - cr + 2.5f * kk, 2 * cr, 2 * cr);
+        G::LinearGradientBrush body(G::PointF(cx, cy - cr), G::PointF(cx, cy + cr),
+                                    hov ? G::Color(255, 92, 102, 124) : G::Color(255, 78, 87, 107), G::Color(255, 30, 35, 48));
+        g.FillEllipse(&body, cx - cr, cy - cr, 2 * cr, 2 * cr);
+        G::LinearGradientBrush rimB(G::PointF(cx, cy - cr), G::PointF(cx, cy + cr), G::Color(150, 255, 255, 255), G::Color(10, 255, 255, 255));
+        G::Pen rim(&rimB, std::max(1.0f, 1.0f * kk)); g.DrawEllipse(&rim, cx - cr, cy - cr, 2 * cr, 2 * cr);
+        const double ang = (135.0 + 270.0 * v) * 3.14159265358979 / 180.0;
+        G::Pen ptr(kIvory, 2.2f * kk); ptr.SetStartCap(G::LineCapRound); ptr.SetEndCap(G::LineCapRound);
+        g.DrawLine(&ptr, cx + float(std::cos(ang)) * cr * 0.35f, cy + float(std::sin(ang)) * cr * 0.35f,
+                   cx + float(std::cos(ang)) * cr * 0.85f, cy + float(std::sin(ang)) * cr * 0.85f);
+        textAt(g, paramText(it.id), {X(it.x), Y(it.y + 74), float(it.w * kk), 20 * kk}, oValue_.get(), kIvory);
+    }
     void drawOverlay(G::Graphics& g) {
         double ox, oy, ow, oh;
         const auto items = overlayItems(ox, oy, ow, oh);
-        const G::RectF pr(X(ox), Y(oy), float(ow * k()), float(oh * k()));
-        G::GraphicsPath p; roundRect(p, pr, float(8 * k()));
-        G::SolidBrush bgb(G::Color(232, 14, 18, 28)); g.FillPath(&bgb, &p);
-        G::Pen edge(G::Color(200, 150, 170, 200), float(std::max(1.0, 1.2 * k()))); g.DrawPath(&edge, &p);
-        wchar_t title[48]; swprintf(title, 48, L"B%d  %ls SETTINGS", overlay_ + 1, kModeNames[mode(overlay_)]);
-        textAt(g, title, {X(ox + 14), Y(oy + 8), float(220 * k()), float(22 * k())}, fTitle_.get(), kWhite, G::StringAlignmentNear);
-        for (const auto& it : items) {
-            const G::RectF r(X(it.x), Y(it.y), float(it.w * k()), float(it.h * k()));
+        const float kk = float(k());
+        const G::Color ac = accent(overlay_);
+        const G::RectF pr(X(ox), Y(oy), float(ow) * kk, float(oh) * kk);
+        const float rad = 11 * kk;
+        // focus scrim over the hardware, then a layered soft shadow
+        {
+            G::SolidBrush scrim(G::Color(70, 4, 7, 14));
+            g.FillRectangle(&scrim, 0.0f, Y(0), X(kDesignW), float(kHw * kk));
+        }
+        for (int i = 6; i >= 1; --i) {
+            const float gr = float(i) * 3.0f * kk;
+            G::RectF sr(pr.X - gr, pr.Y - gr + 8 * kk, pr.Width + 2 * gr, pr.Height + 2 * gr);
+            G::GraphicsPath sp; roundRect(sp, sr, rad + gr);
+            G::SolidBrush sb(G::Color(BYTE(16 - 2 * i), 0, 0, 0)); g.FillPath(&sb, &sp);
+        }
+        // body with pointer towards the SETTINGS button
+        G::GraphicsPath body; roundRect(body, pr, rad);
+        const float px = std::clamp(X(kCols[overlay_]), pr.X + 2 * rad, pr.X + pr.Width - 2 * rad), pb = pr.Y + pr.Height;
+        G::PointF tri[3] = {{px - 11 * kk, pb - 1}, {px + 11 * kk, pb - 1}, {px, pb + float(kOvPointer) * kk}};
+        G::GraphicsPath tp; tp.AddPolygon(tri, 3);
+        G::Region reg(&body); reg.Union(&tp);
+        G::LinearGradientBrush fillB(G::PointF(0, pr.Y), G::PointF(0, pb + float(kOvPointer) * kk), G::Color(255, 50, 60, 86), G::Color(255, 19, 24, 37));
+        g.FillRegion(&fillB, &reg);
+        // mode-coloured sheen along the top, fine light edge, dark outer edge
+        {
+            G::RectF top(pr.X, pr.Y, pr.Width, 56 * kk);
+            G::LinearGradientBrush sheen(G::PointF(0, top.Y), G::PointF(0, top.Y + top.Height), withA(ac, 34), withA(ac, 0));
+            G::GraphicsPath tpth; roundRect(tpth, top, rad); g.FillPath(&sheen, &tpth);
+        }
+        G::Pen outer(G::Color(200, 0, 0, 0), std::max(1.0f, 1.0f * kk)); g.DrawPath(&outer, &body);
+        {   // pointer edges: dark outline with a faint light rim so the tip reads against the panel below
+            G::Pen pe(G::Color(200, 0, 0, 0), std::max(1.0f, 1.0f * kk));
+            g.DrawLine(&pe, tri[0], tri[2]); g.DrawLine(&pe, tri[1], tri[2]);
+            G::Pen pl(withA(ac, 90), std::max(1.0f, 1.0f * kk));
+            g.DrawLine(&pl, G::PointF(tri[0].X + 1.2f * kk, tri[0].Y), G::PointF(tri[2].X, tri[2].Y - 1.6f * kk));
+            g.DrawLine(&pl, G::PointF(tri[1].X - 1.2f * kk, tri[1].Y), G::PointF(tri[2].X, tri[2].Y - 1.6f * kk));
+        }
+        G::RectF in(pr.X + 0.5f * kk, pr.Y + 0.5f * kk, pr.Width - kk, pr.Height - kk);
+        G::GraphicsPath inner; roundRect(inner, in, rad - 0.5f * kk);
+        G::LinearGradientBrush edgeB(G::PointF(0, in.Y), G::PointF(0, in.Y + in.Height), G::Color(120, 255, 255, 255), G::Color(14, 255, 255, 255));
+        G::Pen edge(&edgeB, std::max(1.0f, 1.0f * kk)); g.DrawPath(&edge, &inner);
+        // header: lamp, band, mode
+        const float hy = Y(oy + 23);
+        G::SolidBrush halo(withA(ac, 70)), lampB(ac);
+        const float lx = X(ox + kOvPad + 4);
+        g.FillEllipse(&halo, lx - 7 * kk, hy - 7 * kk, 14 * kk, 14 * kk);
+        g.FillEllipse(&lampB, lx - 4 * kk, hy - 4 * kk, 8 * kk, 8 * kk);
+        wchar_t band[16]; swprintf(band, 16, L"Band %d", overlay_ + 1);
+        textAt(g, band, {X(ox + kOvPad + 16), hy - 12 * kk, 80 * kk, 24 * kk}, oTitle_.get(), kWhite, G::StringAlignmentNear);
+        std::wstring mname = kModeNames[mode(overlay_)];
+        if (mode(overlay_) == 2 && phys(amountId(overlay_)) > 0) mname = L"EXPAND";
+        if (mode(overlay_) == 3 && phys(amountId(overlay_)) > 0) mname = L"DECLIP";
+        textAt(g, mname, {X(ox + kOvPad + 92), hy - 12 * kk, 130 * kk, 24 * kk}, oTitle_.get(), ac, G::StringAlignmentNear);
+        {   // hairline under the header, fading at both ends
+            const float ly = Y(oy + 44);
+            G::LinearGradientBrush lb(G::PointF(pr.X, ly), G::PointF(pr.X + pr.Width, ly), G::Color(0, 255, 255, 255), G::Color(0, 255, 255, 255));
+            G::Color cs[3] = {G::Color(0, 255, 255, 255), G::Color(46, 255, 255, 255), G::Color(0, 255, 255, 255)};
+            G::REAL ps[3] = {0.0f, 0.5f, 1.0f}; lb.SetInterpolationColors(cs, ps, 3);
+            G::Pen lp(&lb, std::max(1.0f, 1.0f * kk)); g.DrawLine(&lp, pr.X + 10 * kk, ly, pr.X + pr.Width - 10 * kk, ly);
+        }
+        // discrete rows: one inset track per parameter, pills inside
+        ParamID trackDone = 0;
+        for (size_t i = 0; i < items.size(); ++i) {
+            const auto& it = items[i];
+            const bool hov = int(i) == ovHover_;
+            const G::RectF r(X(it.x), Y(it.y), float(it.w) * kk, float(it.h) * kk);
             switch (it.kind) {
-            case Hit::None: textAt(g, it.label, r, fSmall_.get(), kDimIvory, G::StringAlignmentNear); break;
-            case Hit::OvClose: textAt(g, it.label, r, fSmall_.get(), kDimIvory, G::StringAlignmentFar); break;
-            case Hit::OvSeg: case Hit::OvToggle: {
-                const bool on = it.kind == Hit::OvSeg ? mq5::maps::discrete(norm(it.id), it.count) == it.index : norm(it.id) >= 0.5;
-                const G::Color accent = it.kind == Hit::OvToggle ? kRed : kComp;
-                G::GraphicsPath bp_; roundRect(bp_, r, float(4 * k()));
-                G::SolidBrush fb(on ? accent : G::Color(255, 40, 46, 58)); g.FillPath(&fb, &bp_);
-                textAt(g, it.kind == Hit::OvSeg ? segLabel(it.id, it.index, it.count) : it.label, r, fSmall_.get(),
-                       on ? G::Color(255, 16, 18, 24) : kIvory);
+            case Hit::None: textAt(g, it.label, r, oLabel_.get(), kDimIvory, G::StringAlignmentNear); break;
+            case Hit::OvSeg: {
+                if (trackDone != it.id) {
+                    trackDone = it.id;
+                    const G::RectF tr(r.X, r.Y, float(kOvW - 96 - kOvPad) * kk, r.Height);
+                    G::GraphicsPath tpth; pill(tpth, tr);
+                    G::SolidBrush tb(G::Color(150, 4, 6, 12)); g.FillPath(&tb, &tpth);
+                    G::LinearGradientBrush tlb(G::PointF(0, tr.Y), G::PointF(0, tr.Y + tr.Height), G::Color(130, 0, 0, 0), G::Color(36, 255, 255, 255));
+                    G::Pen tpen(&tlb, std::max(1.0f, 1.0f * kk)); g.DrawPath(&tpen, &tpth);
+                }
+                const bool on = mq5::maps::discrete(norm(it.id), it.count) == it.index;
+                const G::RectF pr2(r.X + 2.5f * kk, r.Y + 2.5f * kk, r.Width - 5 * kk, r.Height - 5 * kk);
+                if (on) {
+                    G::RectF gl(pr2.X - 2 * kk, pr2.Y - 2 * kk, pr2.Width + 4 * kk, pr2.Height + 4 * kk);
+                    G::GraphicsPath gp; pill(gp, gl); G::SolidBrush gb(withA(ac, 50)); g.FillPath(&gb, &gp);
+                    G::GraphicsPath pp; pill(pp, pr2);
+                    G::LinearGradientBrush pb2(G::PointF(0, pr2.Y), G::PointF(0, pr2.Y + pr2.Height), mix(ac, G::Color(255, 255, 255, 255), 0.25), mix(ac, G::Color(255, 0, 0, 0), 0.18));
+                    g.FillPath(&pb2, &pp);
+                    G::Pen hl(G::Color(110, 255, 255, 255), std::max(1.0f, 0.8f * kk)); g.DrawLine(&hl, pr2.X + pr2.Height / 2, pr2.Y + 0.8f * kk, pr2.X + pr2.Width - pr2.Height / 2, pr2.Y + 0.8f * kk);
+                } else if (hov) {
+                    G::GraphicsPath pp; pill(pp, pr2); G::SolidBrush hb(G::Color(30, 255, 255, 255)); g.FillPath(&hb, &pp);
+                }
+                textAt(g, segLabel(it.id, it.index, it.count), pr2, on ? oValue_.get() : oLabel_.get(),
+                       on ? G::Color(255, 14, 18, 28) : (hov ? kIvory : kDimIvory));
                 break;
             }
-            case Hit::OvSlider: {
-                const double v = norm(it.id);
-                const float h = float(5 * k()), cy = r.Y + r.Height / 2, w = r.Width * 0.62f;
-                G::SolidBrush track(G::Color(255, 40, 46, 58)), fill(amountColor(overlay_).GetValue() == kIvory.GetValue() ? kComp : amountColor(overlay_));
-                g.FillRectangle(&track, r.X, cy - h / 2, w, h);
-                g.FillRectangle(&fill, r.X, cy - h / 2, w * float(v), h);
-                G::SolidBrush knobB(kWhite);
-                g.FillEllipse(&knobB, r.X + w * float(v) - h, cy - h, 2 * h, 2 * h);
-                textAt(g, paramText(it.id), {r.X + w + float(6 * k()), r.Y, r.Width - w - float(6 * k()), r.Height}, fSmall_.get(), kIvory, G::StringAlignmentFar);
+            case Hit::OvKnob: ovKnob(g, it, ac, hov); break;
+            case Hit::OvToggle: {   // band power: lit while the band is active
+                const bool active = norm(it.id) < 0.5;
+                const float cx = r.X + r.Width / 2, cy = r.Y + r.Height / 2, rr = r.Width / 2;
+                G::SolidBrush bg2(hov ? G::Color(60, 255, 255, 255) : G::Color(34, 255, 255, 255)); g.FillEllipse(&bg2, cx - rr, cy - rr, 2 * rr, 2 * rr);
+                const G::Color pc = active ? ac : kDimIvory;
+                if (active) { G::SolidBrush gw(withA(ac, 40)); g.FillEllipse(&gw, cx - rr - 2 * kk, cy - rr - 2 * kk, 2 * rr + 4 * kk, 2 * rr + 4 * kk); }
+                G::Pen pp(pc, 1.8f * kk); pp.SetStartCap(G::LineCapRound); pp.SetEndCap(G::LineCapRound);
+                const float ir = rr * 0.5f;
+                g.DrawArc(&pp, cx - ir, cy - ir, 2 * ir, 2 * ir, -60.0f, 300.0f);
+                g.DrawLine(&pp, cx, cy - ir - 1.5f * kk, cx, cy - 0.5f * kk);
+                break;
+            }
+            case Hit::OvClose: {
+                const float cx = r.X + r.Width / 2, cy = r.Y + r.Height / 2, rr = r.Width / 2, x = rr * 0.36f;
+                G::SolidBrush bg2(hov ? G::Color(60, 255, 255, 255) : G::Color(34, 255, 255, 255)); g.FillEllipse(&bg2, cx - rr, cy - rr, 2 * rr, 2 * rr);
+                G::Pen xp(hov ? kWhite : kDimIvory, 1.8f * kk); xp.SetStartCap(G::LineCapRound); xp.SetEndCap(G::LineCapRound);
+                g.DrawLine(&xp, cx - x, cy - x, cx + x, cy + x); g.DrawLine(&xp, cx - x, cy + x, cx + x, cy - x);
                 break;
             }
             default: break;
             }
         }
+    }
+    // Overlay with a short fade and 6-unit rise while it opens (ovAnim_ 0 -> 1 on the 30 Hz timer).
+    void drawOverlayAnimated(G::Graphics& g, int w, int h) {
+        if (ovAnim_ >= 1.0) { drawOverlay(g); return; }
+        const double e = 1.0 - (1.0 - ovAnim_) * (1.0 - ovAnim_);
+        G::Bitmap layer(w, h, PixelFormat32bppPARGB);
+        {
+            G::Graphics lg(&layer);
+            lg.SetSmoothingMode(G::SmoothingModeAntiAlias);
+            lg.SetTextRenderingHint(G::TextRenderingHintAntiAliasGridFit);
+            lg.TranslateTransform(0.0f, float((1.0 - e) * 6.0 * k()));
+            drawOverlay(lg);
+        }
+        G::ColorMatrix cm = {{{1, 0, 0, 0, 0}, {0, 1, 0, 0, 0}, {0, 0, 1, 0, 0}, {0, 0, 0, G::REAL(e), 0}, {0, 0, 0, 0, 1}}};
+        G::ImageAttributes ia; ia.SetColorMatrix(&cm);
+        g.DrawImage(&layer, G::Rect(0, 0, w, h), 0, 0, w, h, G::UnitPixel, &ia);
     }
     void paint(G::Graphics& g, int w, int h) {
         g.SetSmoothingMode(G::SmoothingModeAntiAlias);
@@ -705,7 +859,7 @@ private:
         textAt(g, L"‹", RH(762, kRowGlobal, 14, 20), fBold_.get(), kDimIvory);
         textAt(g, L"›", RH(918, kRowGlobal, 14, 20), fBold_.get(), kDimIvory);
         textAt(g, pname, RH(840, kRowGlobal, 150, 20), fRead_.get(), kIvory);
-        if (overlay_ >= 0) drawOverlay(g);
+        if (overlay_ >= 0) drawOverlayAnimated(g, w, h);
     }
     void onPaint() {
         PAINTSTRUCT ps; HDC dc = BeginPaint(hwnd_, &ps);
@@ -730,6 +884,7 @@ private:
         }
         if (L.view.rangeIdx != polledView_.rangeIdx || L.activeBank != polledBank_) { polledView_ = L.view; polledBank_ = L.activeBank; changed = true; }
         if (copiedFlash_ > 0 && --copiedFlash_ == 0) changed = true;
+        if (overlay_ >= 0 && ovAnim_ < 1.0) { ovAnim_ = std::min(1.0, ovAnim_ + 0.2); changed = true; }
         if (changed) invalidate();
     }
 
@@ -776,8 +931,10 @@ private:
     bool haveAssets_ = false;
     std::unique_ptr<G::Bitmap> bg_;
     ScaledStrip amt_, frq_, q_, io_, sel_, lever_;
-    std::unique_ptr<G::Font> fSmall_, fRead_, fBold_, fTitle_;
+    std::unique_ptr<G::Font> fSmall_, fRead_, fBold_, fTitle_, oLabel_, oValue_, oTitle_;
     ParamID hover_ = 0;
+    int ovHover_ = -1;
+    double ovAnim_ = 1.0;
     bool gesture_ = false, dragHorizontal_ = false; ParamID gestureId_ = 0; int dragStart_ = 0; double dragValue_ = 0;
     int overlay_ = -1, preset_ = 0, copiedFlash_ = 0, polledBank_ = 0;
     std::vector<mq5::Preset> presets_ = mq5::factoryPresets();
