@@ -152,3 +152,11 @@ The SDK's default Steinberg folder icon is replaced by an R4N icon (`resource/mq
 Published by R4N on 2026-12-10 13:22 UTC as a full public release: https://github.com/R4N-WAV/MQ-5/releases/tag/v0.1.0
 (tag v0.1.0 → 4983048, not pre-release, latest). Both uploaded archives re-downloaded and verified byte-identical by SHA-256:
 win-x64 56ce1044…38a2, linux-x86_64 7ff61e87…71c9.
+
+### v0.1.0 Windows installer (2026-12-10)
+`installer/mq5_installer.nsi` + `tools/build_installer.sh` (NSIS 3.09 on Linux). Output `MQ-5-0.1.0-win-x64-setup.exe`,
+SHA-256 `33a03522c761bbec84aeb81aa12b4b8983302422b7c967bf0bd36cdcfb32fdef`. Installs to
+`C:\Program Files\Common Files\VST3\MQ-5.vst3` (existing copy kept as `MQ-5.vst3.previous`, restorable at uninstall);
+notices/uninstaller in `C:\Program Files\R4N\MQ-5`; Apps & Features entry "R4N MQ-5" 0.1.0, publisher R4N; requires admin; 64-bit Windows only.
+Verified statically (7-Zip listing): payload plug-in byte-identical to the released binary (353003c1…dba1).
+**Not executed:** Wine aborts at startup in this container, and no Windows machine is available. Not code-signed (SmartScreen will warn).
