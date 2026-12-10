@@ -3,6 +3,7 @@
 # Usage: tools/build_installer.sh <version> <win-staging-dir> <out-dir>
 set -euo pipefail
 VER=$1; WIN=$2; OUT=$3
+mkdir -p "$OUT"; OUT=$(cd "$OUT" && pwd)   # absolute: makensis resolves relative paths against the .nsi folder
 HERE=$(cd "$(dirname "$0")/.." && pwd)
 ST=$(mktemp -d)
 cp -r "$WIN/MQ-5.vst3" "$WIN/LICENSES" "$WIN/RELEASE_NOTES.md" "$WIN/SHA256SUMS.txt" "$ST/"
