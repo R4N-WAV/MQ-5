@@ -23,6 +23,9 @@ Beta for evaluation. Engineering report: `docs/v0.3.0-beta.1/REPORT.md`.
   bead-blasted black aluminium with milled pockets, screen-printed legends, screws, matte moulded knobs, an aged
   white key, smoked glass with fingerprints and dust, and a photographic grain pass so it doesn't look freshly
   rendered. Readouts glow in recessed LCD windows, mode and button LEDs light up, and the meters are LED ladders.
+- **The display is a real screen:** a screen module behind cover glass, with a thin bezel lip and a black inactive
+  border. The picture is emitted light on true black: a softly glowing response line and a graded spectrum. The
+  glass's own reflections, smudges and dust sit over the picture, as on real hardware.
 - **Larger by default:** a new instance opens at the width of the old largest Scale, in a wider, lower panel.
   Resize it from the bottom-right corner; the size is saved with the project. The Scale button is gone.
 - **All global controls at the top:** Input, Output, Auto Gain, Bypass, one A/B button, Copy, the preset browser,

@@ -26,26 +26,29 @@ import mq5_scene as S
 W, H = 1260.0, 770.0
 TOP_H = 64.0
 DISP = (12.0, 72.0, 1236.0, 360.0)
+LIP, BORDER = 5.0, 4.0                         # screen module: bezel lip, then the panel's black inactive border
+ACTIVE = (DISP[0] + LIP + BORDER, DISP[1] + LIP + BORDER, DISP[2] - 2 * (LIP + BORDER), DISP[3] - 2 * (LIP + BORDER))
+LEVER_CELL, KEY_CELL, TOGGLE_CELL = 110.0, 70.0, 64.0
 HW_TOP, HW_H, CELL, HEADER = 440.0, 330.0, 252.0, 78.0
-KNOB_D, IO_D, STRIP_FRAC = 76.0, 38.0, 0.5556
+KNOB_D, IO_D, STRIP_FRAC = 76.0, 38.0, 0.42   # dial strips: visible D is .42 of the cell (room for soft shadows)
 LEVER = (80.0, 54.0); KEY = (214.0, 44.0, 30.0)
 AMT = (72.0, HEADER + 0.23 * (HW_H - HEADER)); FRQ = (178.0, HEADER + 0.48 * (HW_H - HEADER)); QK = (72.0, HEADER + 0.73 * (HW_H - HEADER))
 ANG = (-80.0, -28.0, 28.0, 80.0); LAB_RX, LAB_RY = 60.0, 44.0
-AMT_WIN = (124.0, AMT[1] - 34.0, 122.0, 46.0)
-FRQ_WIN = (10.0, 180.0, 116.0, 28.0)
-Q_WIN = (124.0, QK[1] - 14.0, 122.0, 28.0)
+AMT_WIN = (124.0, AMT[1] - 34.0, 116.0, 46.0)   # 6 units clear of the pocket wall
+FRQ_WIN = (12.0, 180.0, 112.0, 28.0)
+Q_WIN = (124.0, QK[1] - 14.0, 116.0, 28.0)
 TOGGLE = (197.0, HEADER + 12.0)
 IN_K, OUT_K = (128.0, 32.0), (276.0, 32.0)
 IO_WIN = ((160.0, 28.0, 78.0, 26.0), (306.0, 28.0, 80.0, 26.0))
 TOP_BTNS = [("AUTO GAIN", 394, 108, True), ("BYPASS", 508, 88, True), ("", 602, 50, False), ("COPY", 658, 72, True),
             ("", 1060, 72, False), ("SPECTRUM", 1138, 114, True)]
-PRESET = (738.0, 16.0, 230.0, 32.0); METER = (976.0, 12.0, 80.0, 40.0)
+PRESET = (738.0, 16.0, 230.0, 32.0); METER = (976.0, 19.0, 80.0, 34.0)
 MODES = ("EQ", "PUMP", "COMP", "CLIP")
 
 def BY(y): return H - y                      # design y (down) -> Blender Y (up)
 
 FONT = None
-EXPOSURE = -1.1
+EXPOSURE = -1.4
 CROP = None
 def font():
     global FONT
@@ -101,6 +104,29 @@ def mats_030():
     m["bezel"] = S.principled("bezel030", (0.05, 0.05, 0.052), 0.35, metal=0.8)
     S.add_imperfections(m["bezel"], 1.0, edge=(0.25, 0.25, 0.26), edge_amt=0.5, scratch=(0.3, 0.3, 0.3), scratch_amt=0.5, seed=15.0, bump=0.04)
     m["shadow"] = S.principled("shadowcatcher", (0.5, 0.5, 0.5), 0.5)
+    m["oled"] = S.principled("oled", (0.0015, 0.0016, 0.0019), 0.35, spec=0.3)
+    m["oledborder"] = S.principled("oledborder", (0.0006, 0.0006, 0.0007), 0.6, spec=0.2)
+    cover = S.principled("cover", (1.0, 1.0, 1.0), 0.015, spec=0.5)
+    b = cover.node_tree.nodes["Principled BSDF"]
+    if "Transmission Weight" in b.inputs: b.inputs["Transmission Weight"].default_value = 1.0
+    b.inputs["IOR"].default_value = 1.52
+    S.add_imperfections(cover, 0.8, glass=True, seed=10.0, bump=0.002)
+    m["cover"] = cover
+    sb = bpy.data.materials.new("softbox"); sb.use_nodes = True
+    nt = sb.node_tree; nt.nodes.remove(nt.nodes["Principled BSDF"])
+    em = nt.nodes.new("ShaderNodeEmission"); em.inputs["Strength"].default_value = 0.35; em.inputs["Color"].default_value = (1.0, 0.98, 0.95, 1)
+    gr = nt.nodes.new("ShaderNodeTexGradient"); gr.gradient_type = "SPHERICAL"
+    tc = nt.nodes.new("ShaderNodeTexCoord")
+    mp = nt.nodes.new("ShaderNodeMapping"); mp.inputs["Scale"].default_value = (1.0, 1.0, 1.0)
+    nt.links.new(tc.outputs["Generated"], mp.inputs["Vector"])
+    sub = nt.nodes.new("ShaderNodeVectorMath"); sub.operation = "SUBTRACT"; sub.inputs[1].default_value = (0.5, 0.5, 0.0)   # the glass sees the bottom face (z = 0)
+    sc2 = nt.nodes.new("ShaderNodeVectorMath"); sc2.operation = "SCALE"; sc2.inputs["Scale"].default_value = 2.2
+    nt.links.new(mp.outputs["Vector"], sub.inputs[0]); nt.links.new(sub.outputs["Vector"], sc2.inputs[0]); nt.links.new(sc2.outputs["Vector"], gr.inputs["Vector"])
+    pw = nt.nodes.new("ShaderNodeMath"); pw.operation = "POWER"; pw.inputs[1].default_value = 1.6   # soft falloff, zero at the edge
+    mul = nt.nodes.new("ShaderNodeMath"); mul.operation = "MULTIPLY"; mul.inputs[1].default_value = 1.5   # ~4 % reflected by the cover glass: a quiet sheen
+    nt.links.new(gr.outputs["Fac"], pw.inputs[0]); nt.links.new(pw.outputs["Value"], mul.inputs[0]); nt.links.new(mul.outputs["Value"], em.inputs["Strength"])
+    nt.links.new(em.outputs["Emission"], nt.nodes["Material Output"].inputs["Surface"])
+    m["softbox"] = sb
     return m
 
 # ------------------------------------------------------------------ geometry
@@ -202,15 +228,23 @@ def build_panel(m):
     for i in range(4):   # unlit LED ladders: 12 segments per column
         x = METER[0] + 6 + (i // 2) * 42 + (i % 2) * 17
         for s in range(12):
-            S.box(f"seg{i}{s}", x + 6, BY(METER[1] + 4 + s * 2.75 + 1.1), -1.15, 11.0, 2.1, 0.08, m["led"])
-    ink("min", "IN", METER[0] + 2, 6, 0.02, 9.0, m["ink"], "LEFT"); ink("mout", "OUT", METER[0] + 44, 6, 0.02, 9.0, m["ink"], "LEFT")
+            S.box(f"seg{i}{s}", x + 6, BY(METER[1] + 3 + s * 2.45 + 0.9), -1.15, 11.0, 1.8, 0.08, m["led"])
+    ink("min", "IN", METER[0] + 2, 11.5, 0.02, 9.0, m["ink"], "LEFT"); ink("mout", "OUT", METER[0] + 44, 11.5, 0.02, 9.0, m["ink"], "LEFT")
     ink("brand", "MQ-5", 16, 22, 0.02, 25.0, m["ink"], "LEFT")
     ink("brand2", "R4N", 17, 47, 0.02, 11.0, m["ink"], "LEFT")
     S.box("topline", W / 2, BY(TOP_H), 0.01, W - 24, 0.8, 0.05, m["inkdim"])
     # display: smoked glass well (the plot is drawn by the plug-in, the glass overlay adds the reflections back)
-    slab("dispfloor", dx - 1, dy - 1, dw + 2, dh + 2, -4.2, 1.0, m["glass"], 4.0)
+    # the screen module: dark bezel lip inside the milled window, the panel (black inactive border around a true-black
+    # active area) and a transmissive cover glass with smudges and dust; a dim studio softbox above shows in the glass
+    plate("lip", rrect(dx - 0.5, dy - 0.5, dw + 1, dh + 1, 3.0), [rrect(dx + LIP, dy + LIP, dw - 2 * LIP, dh - 2 * LIP, 1.5)], -0.9, 3.5, m["bezel"], bevel=0.6)
+    slab("oled_border", dx + LIP - 1, dy + LIP - 1, dw - 2 * LIP + 2, dh - 2 * LIP + 2, -3.4, 1.0, m["oledborder"], 1.5)
+    ax, ay, aw, ah = ACTIVE
+    slab("oled_active", ax, ay, aw, ah, -3.35, 1.0, m["oled"], 0.6)
+    slab("coverglass", dx + LIP - 0.5, dy + LIP - 0.5, dw - 2 * LIP + 1, dh - 2 * LIP + 1, -1.3, 1.2, m["cover"], 1.8)
+    sb = S.box("softbox", dx + dw * 0.30, BY(dy + dh * 0.20), 1200, dw * 1.1, dh * 1.6, 1.0, m["softbox"])
+    sb.visible_camera = False; sb.visible_diffuse = False; sb.visible_shadow = False; sb.visible_transmission = False
     # rack-style corner screws on the front plate
-    for (sx, sy) in ((8, 8), (W - 8, 8)): screw(f"tsc{sx}", sx, sy, 0.0, m["screw"])
+
 
 def lights():
     """Studio light on the bench: one large soft key from the upper left, a faint warm fill, dim room."""
@@ -218,12 +252,22 @@ def lights():
         l = bpy.data.lights.new(name, "AREA"); l.shape = "RECTANGLE"; l.size = size; l.size_y = sy; l.energy = energy; l.color = color
         o = S.link(bpy.data.objects.new(name, l)); o.location = loc; o.rotation_euler = rot
         return o
-    area("key", (-450, H + 650, 1100), (math.radians(-38), math.radians(-28), 0), 1400, 900, 7.5e7)
-    area("fill", (W + 600, H * 0.3, 700), (math.radians(10), math.radians(55), 0), 900, 900, 6.0e6, (0.92, 0.95, 1.0))
+    area("key", (-200, H + 380, 1500), (math.radians(-22), math.radians(-14), 0), 2600, 1800, 9.0e7)
+    area("fill", (W + 700, H * 0.35, 900), (math.radians(8), math.radians(52), 0), 1600, 1600, 1.6e7, (0.92, 0.95, 1.0))
     area("graze", (-600, H * 0.6, 120), (0, math.radians(-80), 0), 300, 1600, 2.5e6, (1.0, 0.96, 0.9))
+    # the studio lights must not mirror in the glass (camera on the panel normal): exclude every glass surface
+    glass = [o for o in bpy.data.objects if o.name.startswith(("coverglass", "lcd", "iolcd", "presetlcd", "meterlcd", "keywell", "oled"))]
+    if glass:
+        coll = bpy.data.collections.new("glass_no_key")
+        for o in glass: coll.objects.link(o)
+        for name in ("key", "fill", "graze"):
+            lo = bpy.data.objects.get(name)
+            if lo is None: continue
+            lo.light_linking.receiver_collection = coll
+            for co in coll.collection_objects: co.light_linking.link_state = "EXCLUDE"
     w = bpy.data.worlds.new("w"); w.use_nodes = True
     w.node_tree.nodes["Background"].inputs["Color"].default_value = (0.035, 0.035, 0.038, 1)
-    w.node_tree.nodes["Background"].inputs["Strength"].default_value = 0.6
+    w.node_tree.nodes["Background"].inputs["Strength"].default_value = 0.9
     bpy.context.scene.world = w
 
 def setup(R, samples, transparent):
@@ -301,8 +345,16 @@ def stack(tiles, out):
     from PIL import Image
     ims = [Image.open(t).convert("RGBA") for t in tiles]
     w, h = ims[0].size
+    import numpy as np
+    # feather the outer 6 % of every cell to zero alpha: nothing can end in a hard edge at the cell border
+    yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
+    d = np.minimum(np.minimum(xx, w - 1 - xx), np.minimum(yy, h - 1 - yy)) / (0.06 * w)
+    f = np.clip(d, 0.0, 1.0); f = f * f * (3 - 2 * f)
     sheet = Image.new("RGBA", (w, h * len(ims)))
-    for i, im in enumerate(ims): sheet.paste(im, (0, i * h))
+    for i, im in enumerate(ims):
+        a = np.asarray(im).astype(np.float32)
+        a[..., 3] *= f
+        sheet.paste(Image.fromarray(a.astype(np.uint8), "RGBA"), (0, i * h))
     sheet.save(out, optimize=True)
     for t in tiles: os.remove(t)
 
@@ -311,7 +363,7 @@ def glass_overlay(panel_path, out, R):
     from PIL import Image
     import numpy as np
     im = np.asarray(Image.open(panel_path).convert("RGB")).astype(np.float32) / 255.0
-    x0, y0, w, h = (int(round(v * R)) for v in DISP)
+    x0, y0, w, h = (int(round(v * R)) for v in ACTIVE)
     crop = im[y0:y0 + h, x0:x0 + w]
     lum = crop.mean(axis=2)
     base = np.percentile(lum, 8)
@@ -359,23 +411,27 @@ def main():
     if "io" in only:
         knob_strip(out, IO_D, 0.0, a.frames, a.kR * 1.25, max(16, a.samples // 3), "io030"); meta.append(f"io030 {IO_D / STRIP_FRAC:.3f} {a.frames}")
     if "lever" in only:
-        strip_of(out, "lever030", 4, 80.0, zb, a.kR * 1.5, a.samples, lambda m, f, x, y, z: lever_sprite(m, ANG[f], x, y, z)); meta.append("lever030 80 4")
+        strip_of(out, "lever030", 4, LEVER_CELL, zb, a.kR * 1.5, a.samples, lambda m, f, x, y, z: lever_sprite(m, ANG[f], x, y, z)); meta.append(f"lever030 {LEVER_CELL:g} 4")
     if "key" in only:
         def key(m, f, x, y, z):
             dz = -1.4 if f == 1 else 0.0
             k = S.box("key", x, BY(y), z + 3.4 + dz, KEY[2] - 1.6, KEY[2] - 1.6, 6.0, m["key"], bevel=2.0)
-        strip_of(out, "key030", 2, 48.0, -2.6, a.kR * 1.5, a.samples, key); meta.append("key030 48 2")
+        strip_of(out, "key030", 2, KEY_CELL, -2.6, a.kR * 1.5, a.samples, key); meta.append(f"key030 {KEY_CELL:g} 2")
     if "toggle" in only:
         def tog(m, f, x, y, z):
-            ang = -32.0 if f == 0 else 32.0
-            S.cylinder("tball", 2.4, 3.2, 24, m["metal"], x, BY(y), z + 1.2, bevel=1.0)
-            bat = S.cylinder("tbat", 1.6, 13.0, 24, m["metal"], 0, 0, 0, bevel=0.6)
-            bat.location = (x + 5.0 * math.sin(math.radians(ang)) * 0 + 6.5 * math.sin(math.radians(ang)) * 0, BY(y), z + 3.0)
-            bat.rotation_euler = (0, math.radians(ang), 0)
-            tip = S.cylinder("ttip", 2.2, 2.5, 24, m["metal"], 0, 0, 0, bevel=1.0)
-            tip.location = (x + 12.0 * math.sin(math.radians(ang)), BY(y), z + 3.0 + 12.0 * math.cos(math.radians(ang)) - 1.2)
-            tip.rotation_euler = (0, math.radians(ang), 0)
-        strip_of(out, "toggle030", 2, 40.0, zb, a.kR * 1.5, a.samples, tog); meta.append("toggle030 40 2")
+            ang = math.radians(-50.0 if f == 0 else 50.0)       # lean toward SHELF (left) or HP/LP (right)
+            base = Vector((x, BY(y), z + 4.6))                  # pivot at the top of the bushing (bushing is in the panel)
+            L, r = 15.0, 1.7
+            d = Vector((math.sin(ang), 0.0, math.cos(ang)))
+            S.cylinder("tcollar", 3.0, 1.2, 32, m["metal"], x, BY(y), z + 3.4, bevel=0.5)
+            bat = S.cylinder("tbat", r, L, 32, m["metal"], 0, 0, 0, bevel=0.5)
+            c = base + d * (L / 2)              # the cylinder mesh is centred on its origin: place its middle
+            bat.location = c; bat.rotation_euler = (0, ang, 0)
+            tip = base + d * L
+            bm = bmesh.new(); bmesh.ops.create_uvsphere(bm, u_segments=32, v_segments=16, radius=2.5)
+            o = S.mesh_obj("ttip", bm, m["metal"]); o.location = tip
+            for p in o.data.polygons: p.use_smooth = True
+        strip_of(out, "toggle030", 2, TOGGLE_CELL, zb, a.kR * 1.5, a.samples, tog); meta.append(f"toggle030 {TOGGLE_CELL:g} 2")
     if meta:
         with open(os.path.join(out, "meta030.txt"), "a") as f: f.write("\n".join(meta) + "\n")
 

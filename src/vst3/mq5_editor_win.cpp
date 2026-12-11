@@ -95,6 +95,8 @@ const G::Color kClip(255, 255, 92, 84), kDeclip(255, 200, 150, 255), kNeutral(25
 // live "hardware" light: LCD characters behind smoked glass, LEDs, legends lit on caps
 const G::Color kLcd(255, 236, 234, 224), kLcdDim(255, 132, 132, 128), kLcdFaint(255, 70, 70, 68), kLegend(255, 214, 212, 204);
 const G::Color kLedWhite(255, 244, 246, 255), kLedRed(255, 255, 72, 56), kLedDim(255, 90, 90, 92);
+// the screen: an emissive panel on true black
+const G::Color kScrBlack(255, 1, 1, 2), kScrText(255, 150, 156, 168), kScrTextDim(255, 92, 97, 108);
 const wchar_t* const kModeNames[4] = {L"EQ", L"PUMP", L"COMP", L"CLIP"};
 
 double sqr(double x) { return x * x; }
@@ -198,7 +200,7 @@ void releaseAssets() {
     gA.token = 0; gA.ok = false;
 }
 // Visible dial diameter as a fraction of a strip cell (the cells carry shadow margin).
-constexpr double kStripDialFrac = 0.5556;
+constexpr double kStripDialFrac = 0.42;   // rendered dial cells leave room for soft contact shadows
 
 struct ScaledStrip {
     const Strip* s = nullptr; int cell = 0; std::vector<std::unique_ptr<G::Bitmap>> f;
@@ -410,6 +412,7 @@ struct FrameStats {
     int ticks = 0;                    // frame-clock ticks handled (ring index = ticks % kN)
     double tickMs[kN]{};              // interval between frame-clock ticks
     int clockMode = -1;               // 1 = compositor (DwmFlush), 0 = high-resolution timer
+    int clippedText = 0;              // readouts/legends whose text did not fit their window (must stay 0)
 };
 
 // ------------------------------------------------------------------ editor
@@ -426,11 +429,11 @@ constexpr struct { Btn b; double x, w; const wchar_t* label; } kTopBtns[] = {
 constexpr double kInKnobX = 128, kOutKnobX = 276, kIoD = 38;
 constexpr RectD kIoWin[2] = {{160, 28, 78, 26}, {306, 28, 80, 26}};   // recessed LCD windows of the trims
 constexpr RectD kPresetR{738, 16, 230, 32};
-constexpr RectD kMeterR{976, 12, 80, 40};
+constexpr RectD kMeterR{976, 19, 80, 34};
 // rendered hardware (ui/blender/panel030.py): readout windows and sprite cells, design units, cell-local
-constexpr RectD kAmtWin{124, kAmtY - 34, 122, 46}, kFrqWin{10, 180, 116, 28}, kQWin{124, kQY - 14, 122, 28};
+constexpr RectD kAmtWin{124, kAmtY - 34, 116, 46}, kFrqWin{12, 180, 112, 28}, kQWin{124, kQY - 14, 116, 28};
 constexpr double kToggleX = 197, kToggleY = kHeaderH + 12;
-constexpr double kLeverCell = 80, kKeyCell = 48, kToggleCell = 40, kLedDY = 11;
+constexpr double kLeverCell = 110, kKeyCell = 70, kToggleCell = 64, kLedDY = 11;
 
 class Editor final : public CPluginView, public IPlugViewContentScaleSupport {
 public:
@@ -538,8 +541,9 @@ private:
     G::RectF RC(double cx, double cy, double w, double h) const { return {X(cx - w / 2), Y(cy - h / 2), float(w * k_), float(h * k_)}; }
     double cellX(int b) const { return kCellW * b; }
     RectD cellRect(int b) const { return {cellX(b), hwTop(), kCellW, kHwH}; }
-    RectD dispRect() const { return {12, kDispY0, kW - 24, kDispY1 - kDispY0}; }
-    RectD plotRect() const { const auto d = dispRect(); return {d.x + 46, d.y + 14, d.w - 46 - 50, d.h - 14 - 30}; }
+    // the screen's active area: display window inset by the bezel lip (5) and the panel's inactive border (4)
+    RectD dispRect() const { return {12 + 9, kDispY0 + 9, kW - 24 - 18, kDispY1 - kDispY0 - 18}; }
+    RectD plotRect() const { const auto d = dispRect(); return {d.x + 44, d.y + 18, d.w - 44 - 46, d.h - 18 - 28}; }
 
     void rememberSize() { view().width = int(std::lround(logicalW_)); view().height = int(std::lround(logicalW_ * kHExpanded / kW)); }
     /// Ask the host for a new size; layout follows the acknowledged size in onSize().
@@ -593,7 +597,7 @@ private:
             lever_.reset(&gA.lever, int(std::lround(kLeverCell * k_)));
             key_.reset(&gA.key, int(std::lround(kKeyCell * k_)));
             toggle_.reset(&gA.toggle, int(std::lround(kToggleCell * k_)));
-            glassScaled_.reset();
+            glassScaled_.reset(); glassDib_.destroy();
             makeFonts();
             fontK_ = k_;
         }
@@ -604,7 +608,7 @@ private:
         InvalidateRect(hwnd_, nullptr, FALSE);
     }
     void freeLayers() {
-        back_.destroy(); panel_.destroy(); top_.destroy(); disp_.destroy();
+        back_.destroy(); panel_.destroy(); top_.destroy(); disp_.destroy(); glassDib_.destroy();
         for (auto& d : band_) d.destroy();
         knob_.f.clear(); io_.f.clear(); lever_.f.clear(); key_.f.clear(); toggle_.f.clear(); glassScaled_.reset();
         // every GDI+ object must be gone before releaseAssets() may shut GDI+ down (removed() -> destructor order)
@@ -1304,6 +1308,7 @@ private:
     // LCD text behind smoked glass: a faint bloom, then the characters.
     void lcd(G::Graphics& g, const std::wstring& t, const RectD& r, const G::Font* f, const G::Color& c, G::StringAlignment h, bool bloom = true) const {
         const G::RectF rf = RF(r);
+        fits(g, t, rf, f);
         if (bloom) {
             G::FontFamily fam; f->GetFamily(&fam);
             G::StringFormat fmt; fmt.SetAlignment(h); fmt.SetLineAlignment(G::StringAlignmentCenter); fmt.SetFormatFlags(G::StringFormatFlagsNoWrap | G::StringFormatFlagsNoClip);
@@ -1311,6 +1316,13 @@ private:
             G::Pen glow(withA(c, 34), float(3.4 * k_)); glow.SetLineJoin(G::LineJoinRound); g.DrawPath(&glow, &p);
         }
         textAt(g, t, rf, f, c, h);
+    }
+    // Every live text that sits in a window is measured; anything wider than its window is counted (test hook).
+    void fits(G::Graphics& g, const std::wstring& t, const G::RectF& r, const G::Font* f) const {
+        G::RectF box;
+        G::StringFormat fmt(G::StringFormat::GenericTypographic()); fmt.SetFormatFlags(G::StringFormatFlagsNoWrap | G::StringFormatFlagsMeasureTrailingSpaces);
+        g.MeasureString(t.c_str(), int(t.size()), f, G::PointF(0, 0), &fmt, &box);
+        if (box.Width > r.Width + 0.5f || box.Height > r.Height * 1.35f) ++const_cast<FrameStats&>(stats_).clippedText;
     }
     void drawSprite(G::Graphics& g, ScaledStrip& s, int frame, double cx, double cy) {
         if (!s.s || s.s->frames <= 0) return;
@@ -1367,7 +1379,7 @@ private:
             case Btn::Spectrum: lamp = expanded(); break;
             case Btn::Range: {
                 wchar_t t2[16]; swprintf(t2, 16, L"\u00B1%g dB", mq5::kRangeList[std::clamp(view().rangeIdx, 0, 4)]);
-                textAt(g, t2, RF(r), fBtn_.get(), kLegend); break;
+                fits(g, t2, RF({r.x + 4, r.y, r.w - 8, r.h}), fBtn_.get()); textAt(g, t2, RF(r), fBtn_.get(), kLegend); break;
             }
             case Btn::AB: textAt(g, L.activeBank == 0 ? L"A" : L"B", RF(r), fBig_.get(), kLegend); break;
             }
@@ -1461,45 +1473,65 @@ private:
     double fx(double f) const { const auto p = plotRect(); return p.x + p.w * std::log(f / 20.0) / std::log(1000.0); }
     double range() const { return mq5::kRangeList[std::clamp(controller_->local.view.rangeIdx, 0, 4)]; }
     double dy(double db) const { const auto p = plotRect(); return p.y + p.h * (0.5 - db / (2 * range())); }
-    void paintDispStatic() {
+    void paintDispStatic() {   // the screen picture behind the live layers: true black, grid and axes (emitted light)
         if (!disp_.dc) return;
         const auto d = dispRect();
         const int ox = int(std::floor(d.x * k_)), oy = int(std::floor(d.y * k_));
-        BitBlt(disp_.dc, 0, 0, disp_.w, disp_.h, panel_.dc, ox, oy, SRCCOPY);
         G::Graphics g(disp_.dc); setupG(g);
+        { G::SolidBrush bk(kScrBlack); g.FillRectangle(&bk, 0, 0, disp_.w, disp_.h); }
         g.TranslateTransform(-float(ox), -float(oy));
         const auto p = plotRect();
-        G::Pen grid(G::Color(255, 26, 26, 29), 1.0f), gridStrong(G::Color(255, 38, 38, 42), 1.0f), zero(G::Color(255, 58, 58, 64), 1.0f);
+        G::Pen grid(G::Color(255, 18, 20, 24), 1.0f), gridStrong(G::Color(255, 30, 33, 39), 1.0f), zero(G::Color(255, 52, 56, 64), 1.0f);
         const double fv[] = {20, 30, 40, 50, 60, 70, 80, 90, 100, 200, 300, 400, 500, 600, 700, 800, 900, 1000, 2000, 3000, 4000, 5000, 6000, 7000, 8000, 9000, 10000, 20000};
         for (double f : fv) {
             const bool major = f == 20 || f == 50 || f == 100 || f == 200 || f == 500 || f == 1000 || f == 2000 || f == 5000 || f == 10000 || f == 20000;
             g.DrawLine(major ? &gridStrong : &grid, X(fx(f)), Y(p.y), X(fx(f)), Y(p.y + p.h));
         }
         const std::pair<double, const wchar_t*> fl[] = {{20, L"20"}, {50, L"50"}, {100, L"100"}, {200, L"200"}, {500, L"500"}, {1000, L"1k"}, {2000, L"2k"}, {5000, L"5k"}, {10000, L"10k"}, {20000, L"20k"}};
-        for (const auto& f : fl) textAt(g, f.second, RC(fx(f.first), p.y + p.h + 14, 44, 18), fAxis_.get(), kInkDim);
+        for (const auto& f : fl) textAt(g, f.second, RC(fx(f.first), p.y + p.h + 13, 44, 18), fAxis_.get(), kScrText);
         const double R = range();
         for (int j = -4; j <= 4; ++j) {
             const double db = R * j / 4;
             g.DrawLine(j == 0 ? &zero : ((j % 2) ? &grid : &gridStrong), X(p.x), Y(dy(db)), X(p.x + p.w), Y(dy(db)));
             if (j % 2 == 0) {
                 wchar_t t[16]; swprintf(t, 16, j == 0 ? L"0" : L"%+g", db);
-                textAt(g, minusSign(t), {X(p.x + p.w + 6), Y(dy(db) - 9), float(42 * k_), float(18 * k_)}, fAxis_.get(), kInkDim, G::StringAlignmentNear);
+                textAt(g, minusSign(t), {X(p.x + p.w + 6), Y(dy(db) - 9), float(38 * k_), float(18 * k_)}, fAxis_.get(), kScrText, G::StringAlignmentNear);
             }
         }
-        textAt(g, L"dB", {X(p.x + p.w + 6), Y(d.y + 1), float(40 * k_), float(14 * k_)}, fSmall_.get(), kInkFaint, G::StringAlignmentNear);
         // spectrum level axis (left), its own scale: 0 .. -84 dBFS with a 4.5 dB/oct tilt about 1 kHz
         for (int j = 0; j <= 4; ++j) {
             const double lv = -21.0 * j;
             wchar_t t[16]; swprintf(t, 16, j == 0 ? L"0" : L"%g", lv);
-            textAt(g, minusSign(t), {X(d.x + 2), Y(p.y + p.h * (j / 4.0) - 9), float(40 * k_), float(18 * k_)}, fAxis_.get(), kInkDim, G::StringAlignmentFar);
+            textAt(g, minusSign(t), {X(d.x + 2), Y(p.y + p.h * (j / 4.0) - 9), float(38 * k_), float(18 * k_)}, fAxis_.get(), kScrTextDim, G::StringAlignmentFar);
         }
-        textAt(g, L"dBFS", {X(d.x + 2), Y(d.y + 1), float(40 * k_), float(14 * k_)}, fSmall_.get(), kInkFaint, G::StringAlignmentFar);
-        if (gA.glass) {   // the glass's own reflections and smudges (cached with the grid; the plot is drawn over them)
-            g.ResetTransform();
-            g.SetInterpolationMode(G::InterpolationModeHighQualityBicubic);
-            g.DrawImage(gA.glass.get(), G::RectF(X(d.x) - float(ox), Y(d.y) - float(oy), float(d.w * k_), float(d.h * k_)));
-        }
+        // units in the top margin, beside (not over) the axis numbers
+        textAt(g, L"dBFS", {X(p.x + 4), Y(d.y + 2), float(60 * k_), float(14 * k_)}, fSmall_.get(), kScrTextDim, G::StringAlignmentNear);
+        textAt(g, L"dB", {X(p.x + p.w - 64), Y(d.y + 2), float(60 * k_), float(14 * k_)}, fSmall_.get(), kScrText, G::StringAlignmentFar);
         dispStaticDirty_ = false;
+    }
+    // The cover glass over the picture: reflections, smudges and dust from the render, premultiplied for AlphaBlend.
+    void buildGlass() {
+        glassDib_.destroy();
+        if (!gA.glass) return;
+        const auto d = dispRect();
+        const int gw = std::max(1, int(std::lround(d.w * k_))), gh = std::max(1, int(std::lround(d.h * k_)));
+        G::Bitmap scaled(gw, gh, PixelFormat32bppPARGB);
+        { G::Graphics gg(&scaled); gg.SetInterpolationMode(G::InterpolationModeHighQualityBicubic); gg.SetCompositingMode(G::CompositingModeSourceCopy);
+          gg.DrawImage(gA.glass.get(), G::Rect(0, 0, gw, gh), 0, 0, int(gA.glass->GetWidth()), int(gA.glass->GetHeight()), G::UnitPixel); }
+        if (!glassDib_.create(gw, gh)) return;
+        G::BitmapData bd; G::Rect r(0, 0, gw, gh);
+        if (scaled.LockBits(&r, G::ImageLockModeRead, PixelFormat32bppPARGB, &bd) != G::Ok) { glassDib_.destroy(); return; }
+        for (int y = 0; y < gh; ++y)
+            std::memcpy(static_cast<uint8_t*>(glassDib_.bits) + size_t(y) * gw * 4, static_cast<uint8_t*>(bd.Scan0) + size_t(y) * bd.Stride, size_t(gw) * 4);
+        scaled.UnlockBits(&bd);
+    }
+    void paintGlass() {
+        if (!expanded()) return;
+        const auto d = dispRect();
+        if (!glassDib_.dc || glassDib_.w != int(std::lround(d.w * k_))) buildGlass();
+        if (!glassDib_.dc) return;
+        BLENDFUNCTION bf{AC_SRC_OVER, 0, 255, AC_SRC_ALPHA};
+        AlphaBlend(back_.dc, int(std::floor(d.x * k_)), int(std::floor(d.y * k_)), glassDib_.w, glassDib_.h, glassDib_.dc, 0, 0, glassDib_.w, glassDib_.h, bf);
     }
     // EQ response (exact, from the coefficient law actually loaded) plus the frozen live gain of PUMP/COMP/EXPAND.
     void computeCurve() {
@@ -1595,8 +1627,12 @@ private:
                 if (pts_.size() < 2) return;
                 poly_ = pts_;
                 poly_.push_back({pts_.back().X, Y(p.y + p.h + 8)}); poly_.push_back({pts_.front().X, Y(p.y + p.h + 8)});
-                G::SolidBrush fb(G::Color(BYTE(fillA), 150, 154, 162)); g.FillPolygon(&fb, poly_.data(), int(poly_.size()));
-                if (lineA > 0) { G::Pen lp(G::Color(BYTE(lineA), 170, 174, 182), std::max(1.0f, float(1.1 * k_))); lp.SetLineJoin(G::LineJoinRound); g.DrawLines(&lp, pts_.data(), int(pts_.size())); }
+                G::LinearGradientBrush fb(G::PointF(0, Y(p.y)), G::PointF(0, Y(p.y + p.h + 8)), G::Color(BYTE(fillA), 150, 162, 182), G::Color(BYTE(fillA / 5), 120, 130, 150));
+                g.FillPolygon(&fb, poly_.data(), int(poly_.size()));
+                if (lineA > 0) {
+                    G::Pen glow(G::Color(BYTE(lineA / 6), 170, 182, 200), std::max(2.0f, float(3.0 * k_))); glow.SetLineJoin(G::LineJoinRound); g.DrawLines(&glow, pts_.data(), int(pts_.size()));
+                    G::Pen lp(G::Color(BYTE(lineA), 176, 186, 202), std::max(1.0f, float(1.1 * k_))); lp.SetLineJoin(G::LineJoinRound); g.DrawLines(&lp, pts_.data(), int(pts_.size()));
+                }
             };
             draw(spec_.pre, 14, 0);
             draw(spec_.post, 34, 120);
@@ -1616,7 +1652,15 @@ private:
                 G::Pen glow(&lg, float(5.0 * k_)); glow.SetLineJoin(G::LineJoinRound);
                 G::ColorMatrix cm = {{{1, 0, 0, 0, 0}, {0, 1, 0, 0, 0}, {0, 0, 1, 0, 0}, {0, 0, 0, 0.16f, 0}, {0, 0, 0, 0, 1}}};
                 (void)cm;
-                G::Pen pen(&lg, std::max(1.6f, float(2.2 * k_))); pen.SetLineJoin(G::LineJoinRound); pen.SetStartCap(G::LineCapRound); pen.SetEndCap(G::LineCapRound);
+                {   // bloom: the same gradient, wide and faint, under the stroke (an emissive line on an OLED panel)
+                    std::vector<G::Color> soft(stopColors_.size());
+                    for (size_t i = 0; i < soft.size(); ++i) soft[i] = withA(stopColors_[i], 38);
+                    G::LinearGradientBrush lb(G::PointF(X(p.x) - 1.0f, 0.0f), G::PointF(X(p.x + p.w) + 1.0f, 0.0f), withA(kNeutral, 38), withA(kNeutral, 38));
+                    if (soft.size() >= 2) lb.SetInterpolationColors(soft.data(), stopPos_.data(), int(soft.size()));
+                    G::Pen bloom(&lb, std::max(3.0f, float(6.5 * k_))); bloom.SetLineJoin(G::LineJoinRound);
+                    g.DrawLines(&bloom, pts_.data(), int(pts_.size()));
+                }
+                G::Pen pen(&lg, std::max(1.6f, float(2.0 * k_))); pen.SetLineJoin(G::LineJoinRound); pen.SetStartCap(G::LineCapRound); pen.SetEndCap(G::LineCapRound);
                 g.DrawLines(&pen, pts_.data(), int(pts_.size()));
                 if (traces_.crossfeed || splitLR()) {   // mixed routes: the other channel's actual response, labelled
                     std::vector<G::PointF> r;
@@ -1658,7 +1702,7 @@ private:
                 if (db < th[j]) break;
                 const int s = 11 - j;
                 const G::Color c = j == 11 ? kLedRed : (j >= 9 ? G::Color(255, 255, 190, 90) : G::Color(255, 226, 232, 236));
-                const RectD seg{x + 0.5, kMeterR.y + 4 + s * 2.75, 10, 2.1};
+                const RectD seg{x + 0.5, kMeterR.y + 3 + s * 2.45, 10, 1.8};
                 G::SolidBrush glow(withA(c, 50)); g.FillRectangle(&glow, RF({seg.x - 1, seg.y - 0.8, seg.w + 2, seg.h + 1.6}));
                 G::SolidBrush sb(c); g.FillRectangle(&sb, RF(seg));
             }
@@ -1837,9 +1881,10 @@ private:
                 const RectD c = cellRect(b);
                 BitBlt(back_.dc, int(std::lround(c.x * k_)), int(std::lround(c.y * k_)), band_[size_t(b)].w, band_[size_t(b)].h, band_[size_t(b)].dc, 0, 0, SRCCOPY);
             }
+            if (expanded()) { G::Graphics g(back_.dc); setupG(g); paintDisplay(g); }
+            paintGlass();
             {
                 G::Graphics g(back_.dc); setupG(g);
-                if (expanded()) paintDisplay(g);
                 paintMeters(g);
                 paintGrip(g);
                 if (overlay_ >= 0) paintOverlay(g);
@@ -1982,7 +2027,7 @@ private:
     float hostScale_ = 1.0f;
     double logicalW_ = kW, k_ = 1.0, fontK_ = -1;
     bool haveAssets_ = false, inResize_ = false;
-    Dib back_, panel_, top_, disp_;
+    Dib back_, panel_, top_, disp_, glassDib_;
     std::array<Dib, 5> band_;
     ScaledStrip knob_, io_, lever_, key_, toggle_;
     std::unique_ptr<G::Bitmap> glassScaled_;

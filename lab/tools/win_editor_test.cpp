@@ -371,6 +371,26 @@ int main(int argc, char** argv) {
     ctrl->setParamNormalized(1200 + 10, ctrl->plainParamToNormalized(1200 + 10, -18.0));
     pump(200);
     CHECK(saveBmp(ed, out + "/editor_modes.bmp"), "creative colours on the response (editor_modes.bmp)");
+    // longest values in every readout: nothing may overflow its window
+    {
+        struct StatsHead { int count; double a[4096]; double b[4096]; int lr, fr, df; int ticks; double c[4096]; int clockMode; int clippedText; };
+        const StatsHead* sh = reinterpret_cast<const StatsHead*>(SendMessageW(ed, WM_APP + 8, 0, 0));
+        auto P = [&](ParamID id, double plain) { ctrl->setParamNormalized(id, ctrl->plainParamToNormalized(id, plain)); };
+        P(1, -24.0); P(2, 24.0);
+        P(1100 + 0, 2); P(1100 + 12, -100.0);    // COMP 100 %
+        P(1200 + 0, 3); P(1200 + 13, 100.0);     // DECLIP 100 %
+        P(1300 + 0, 0); P(1300 + 10, -18.0); P(1300 + 3, 0.2);
+        P(1400 + 0, 1); P(1400 + 11, 18.0); P(1400 + 3, 5.0);
+        P(1500 + 0, 3); P(1500 + 13, -100.0); P(1500 + 2, 24000.0); P(1100 + 2, 10.0);
+        for (int i = 0; i < 3; ++i) clickAt(topBtn(4));   // range +-6 -> +-24 dB
+        const int before = sh->clippedText;
+        pump(300);
+        RedrawWindow(ed, nullptr, nullptr, RDW_INVALIDATE | RDW_UPDATENOW); pump(100);
+        CHECK(saveBmp(ed, out + "/editor_extremes.bmp"), "longest values render (editor_extremes.bmp)");
+        CHECK(sh->clippedText == before, "no readout or legend overflows its window at the longest values (%d overflow(s))", sh->clippedText - before);
+        clickAt(topBtn(4)); clickAt(topBtn(4));   // back to +-6 dB
+        P(1, 0.0); P(2, 0.0);
+    }
     // SPECTRUM off: compact view through IPlugFrame, same width
     const int r0 = frame.resizes;
     const LONG wBefore = cc.right;
@@ -450,7 +470,7 @@ int main(int argc, char** argv) {
         const double displayAfter = regionMean(ed, int(60 * kScale), int(90 * kScale), int(1200 * kScale), int(410 * kScale));
         CHECK(displayAfter > displayBefore + 0.5, "spectrum shows on the display while audio plays (mean %.2f -> %.2f)", displayBefore, displayAfter);
         // idle (audio playing, no input) vs continuous drag of band 4 frequency, both ~2.5 s
-        struct Stats { int count; double intervalMs[4096]; double paintMs[4096]; int layerRedraws, fullRedraws, displayFrames; int ticks; double tickMs[4096]; int clockMode; };
+        struct Stats { int count; double intervalMs[4096]; double paintMs[4096]; int layerRedraws, fullRedraws, displayFrames; int ticks; double tickMs[4096]; int clockMode; int clippedText; };
         const Stats* st = reinterpret_cast<const Stats*>(SendMessageW(ed, WM_APP + 8, 0, 0));
         auto summarize = [&](int from, int to, const char* what) {
             std::vector<double> iv, pm;
