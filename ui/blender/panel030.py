@@ -48,7 +48,9 @@ MODES = ("EQ", "PUMP", "COMP", "CLIP")
 def BY(y): return H - y                      # design y (down) -> Blender Y (up)
 
 FONT = None
-EXPOSURE = -1.4
+EXPOSURE = -0.95
+LOOK = "AgX - Medium High Contrast"
+LIGHTS = dict(key=4.6e7, left=5.5e6, right=4.0e6, top=6.0e6, world=0.30, reflector=0.9)
 CROP = None
 def font():
     global FONT
@@ -66,28 +68,46 @@ def ink(name, s, x, y, z, size, mat, align="CENTER", bold=False):
     return ob
 
 # ------------------------------------------------------------------ materials
+def brushed_black(name, base, rough):
+    """Black anodised, horizontally brushed aluminium: dielectric sealed oxide over a fine directional grain. The
+    grain is a height field stretched along x, strong enough to break the reflections into soft streaks."""
+    m = S.principled(name, base, rough, spec=0.55)
+    nt = m.node_tree; b = nt.nodes["Principled BSDF"]
+    if "Anisotropic" in b.inputs: b.inputs["Anisotropic"].default_value = 0.55
+    tc = nt.nodes.new("ShaderNodeTexCoord"); mp = nt.nodes.new("ShaderNodeMapping")
+    mp.inputs["Scale"].default_value = (0.015, 3.5, 1.0)
+    nt.links.new(tc.outputs["Object"], mp.inputs["Vector"])
+    nz = nt.nodes.new("ShaderNodeTexNoise"); nz.inputs["Scale"].default_value = 9.0; nz.inputs["Detail"].default_value = 10.0
+    nt.links.new(mp.outputs["Vector"], nz.inputs["Vector"])
+    bump = nt.nodes.new("ShaderNodeBump"); bump.inputs["Strength"].default_value = 0.10
+    nt.links.new(nz.outputs["Fac"], bump.inputs["Height"]); nt.links.new(bump.outputs["Normal"], b.inputs["Normal"])
+    tan = nt.nodes.new("ShaderNodeTangent"); tan.direction_type = "RADIAL"; tan.axis = "Z"
+    if "Tangent" in b.inputs:
+        tg = nt.nodes.new("ShaderNodeTangent"); tg.direction_type = "UV_MAP" if False else "RADIAL"
+    return m
+
 def mats_030():
     m = {}
     # bead-blasted black anodised aluminium: fine isotropic grain, satin, handling wear
-    m["plate"] = S.finish_paint("plate", (0.020, 0.020, 0.021), "anodised")
-    b = m["plate"].node_tree.nodes["Principled BSDF"]; b.inputs["Roughness"].default_value = 0.55; b.inputs["Metallic"].default_value = 0.45
+    m["plate"] = brushed_black("plate", (0.010, 0.010, 0.011), 0.30)
+    
     S.add_imperfections(m["plate"], 1.4, edge=(0.20, 0.20, 0.205), edge_amt=0.7, scratch=(0.11, 0.11, 0.115), scratch_amt=0.22, seed=1.0, bump=0.045)
-    m["pocket"] = S.finish_paint("pocket", (0.016, 0.016, 0.017), "anodised")
-    b = m["pocket"].node_tree.nodes["Principled BSDF"]; b.inputs["Roughness"].default_value = 0.6; b.inputs["Metallic"].default_value = 0.4
+    m["pocket"] = brushed_black("pocket", (0.008, 0.008, 0.009), 0.34)
+    
     S.add_imperfections(m["pocket"], 1.2, edge=(0.17, 0.17, 0.175), edge_amt=0.5, scratch=(0.10, 0.10, 0.105), scratch_amt=0.18, seed=12.0, bump=0.04)
     # screen-print ink: warm off-white, not pure white
     m["ink"] = S.principled("ink", (0.70, 0.69, 0.64), 0.55)
     S.add_imperfections(m["ink"], 0.9, ink=True, seed=4.0, bump=0.01)
     m["inkdim"] = S.principled("inkdim", (0.30, 0.30, 0.29), 0.6)
     # matte moulded knob resin, slightly smoother cap, painted index
-    m["knob"] = S.principled("knob", (0.014, 0.014, 0.015), 0.42, spec=0.45)
+    m["knob"] = S.principled("knob", (0.012, 0.012, 0.013), 0.30, spec=0.55)
     S.add_imperfections(m["knob"], 1.0, edge=(0.075, 0.075, 0.078), edge_amt=0.5, coord="object", seed=2.0, bump=0.03)
-    m["cap"] = S.principled("cap", (0.016, 0.016, 0.017), 0.32, spec=0.5)
+    m["cap"] = S.principled("cap", (0.014, 0.014, 0.015), 0.16, spec=0.6)
     S.add_imperfections(m["cap"], 0.9, coord="object", seed=3.0, bump=0.02)
     m["index"] = S.principled("index", (0.74, 0.72, 0.66), 0.45)
     S.add_imperfections(m["index"], 0.6, ink=True, coord="object", seed=6.0, bump=0.01)
     # rubbery push-button caps, aged white plastic key
-    m["button"] = S.principled("button", (0.024, 0.024, 0.026), 0.62, spec=0.35)
+    m["button"] = S.principled("button", (0.020, 0.020, 0.022), 0.45, spec=0.45)
     S.add_imperfections(m["button"], 1.1, edge=(0.08, 0.08, 0.085), edge_amt=0.45, seed=7.0, bump=0.03)
     m["key"] = S.principled("key", (0.66, 0.64, 0.58), 0.46, spec=0.45)
     S.add_imperfections(m["key"], 1.0, edge=(0.52, 0.50, 0.44), edge_amt=0.35, coord="object", seed=13.0, bump=0.02)
@@ -123,7 +143,7 @@ def mats_030():
     sc2 = nt.nodes.new("ShaderNodeVectorMath"); sc2.operation = "SCALE"; sc2.inputs["Scale"].default_value = 2.2
     nt.links.new(mp.outputs["Vector"], sub.inputs[0]); nt.links.new(sub.outputs["Vector"], sc2.inputs[0]); nt.links.new(sc2.outputs["Vector"], gr.inputs["Vector"])
     pw = nt.nodes.new("ShaderNodeMath"); pw.operation = "POWER"; pw.inputs[1].default_value = 1.6   # soft falloff, zero at the edge
-    mul = nt.nodes.new("ShaderNodeMath"); mul.operation = "MULTIPLY"; mul.inputs[1].default_value = 1.5   # ~4 % reflected by the cover glass: a quiet sheen
+    mul = nt.nodes.new("ShaderNodeMath"); mul.operation = "MULTIPLY"; mul.inputs[1].default_value = 0.35   # ~4 % reflected by the cover glass: a faint trace, no glare
     nt.links.new(gr.outputs["Fac"], pw.inputs[0]); nt.links.new(pw.outputs["Value"], mul.inputs[0]); nt.links.new(mul.outputs["Value"], em.inputs["Strength"])
     nt.links.new(em.outputs["Emission"], nt.nodes["Material Output"].inputs["Surface"])
     m["softbox"] = sb
@@ -137,7 +157,7 @@ def rrect(x, y, w, h, r, n=8):
 def plate(name, outer, holes, ztop, thick, mat, bevel=0.8):
     """Filled plate with holes (2D curve, extruded, rounded edges): milled pockets look real at every edge."""
     cu = bpy.data.curves.new(name, "CURVE"); cu.dimensions = "2D"; cu.fill_mode = "BOTH"
-    cu.extrude = thick / 2; cu.bevel_depth = bevel; cu.bevel_resolution = 3
+    cu.extrude = thick / 2; cu.bevel_depth = bevel; cu.bevel_resolution = 5
     for pts in [outer] + holes:
         sp = cu.splines.new("POLY"); sp.points.add(len(pts) - 1)
         for i, (x, y) in enumerate(pts): sp.points[i].co = (x, y, 0, 1)
@@ -179,12 +199,12 @@ def build_panel(m):
     for b in range(5):   # one shallow stamped pocket per band (Pressed Graphite direction, black edition)
         x0 = CELL * b
         holes.append(rrect(x0 + 6, HW_TOP + 2, CELL - 12, HW_H - 10, 7.0))
-    plate("faceplate", S.rounded_pts(W / 2, H / 2, W + 2, H + 2, 4.0), holes, 0.0, 5.0, m["plate"], bevel=1.1)
+    plate("faceplate", S.rounded_pts(W / 2, H / 2, W + 2, H + 2, 4.0), holes, 0.0, 5.0, m["plate"], bevel=1.6)
     # pocket floors (1.8 deep) with their own readout windows
     for b in range(5):
         x0 = CELL * b
         wins = [rrect(x0 + w[0], HW_TOP + w[1], w[2], w[3], 2.5) for w in (AMT_WIN, FRQ_WIN, Q_WIN)]
-        plate(f"pocket{b}", rrect(x0 + 5, HW_TOP + 1, CELL - 10, HW_H - 8, 7.5), wins, -1.8, 4.0, m["pocket"], bevel=0.5)
+        plate(f"pocket{b}", rrect(x0 + 5, HW_TOP + 1, CELL - 10, HW_H - 8, 7.5), wins, -1.8, 4.0, m["pocket"], bevel=0.9)
         for k, w in enumerate((AMT_WIN, FRQ_WIN, Q_WIN)):
             slab(f"lcd{b}{k}", x0 + w[0] - 1, HW_TOP + w[1] - 1, w[2] + 2, w[3] + 2, -3.6, 1.0, m["lcd"], 3.0)
         # header lane: engraved line, mode legends and LED lenses, detent ticks around the lever
@@ -247,45 +267,82 @@ def build_panel(m):
 
 
 def lights():
-    """Studio light on the bench: one large soft key from the upper left, a faint warm fill, dim room."""
-    def area(name, loc, rot, size, sy, energy, color=(1.0, 0.98, 0.95)):
+    """Product-photography studio for black hardware: a large overhead softbox (the main light), three narrow strip
+    lights that read only as highlights on bevels, chamfers, screw heads, caps and knob facets, a very dark room.
+    None of them may mirror in the glass (glare): every glass surface is light-linked out."""
+    def area(name, loc, target, size, sy, energy, color=(1.0, 0.985, 0.96)):
         l = bpy.data.lights.new(name, "AREA"); l.shape = "RECTANGLE"; l.size = size; l.size_y = sy; l.energy = energy; l.color = color
-        o = S.link(bpy.data.objects.new(name, l)); o.location = loc; o.rotation_euler = rot
+        o = S.link(bpy.data.objects.new(name, l)); o.location = loc
+        o.rotation_euler = (Vector(target) - Vector(loc)).to_track_quat("-Z", "Y").to_euler()
         return o
-    area("key", (-200, H + 380, 1500), (math.radians(-22), math.radians(-14), 0), 2600, 1800, 9.0e7)
-    area("fill", (W + 700, H * 0.35, 900), (math.radians(8), math.radians(52), 0), 1600, 1600, 1.6e7, (0.92, 0.95, 1.0))
-    area("graze", (-600, H * 0.6, 120), (0, math.radians(-80), 0), 300, 1600, 2.5e6, (1.0, 0.96, 0.9))
-    # the studio lights must not mirror in the glass (camera on the panel normal): exclude every glass surface
+    c = (W / 2, BY(H * 0.55), 0)
+    area("key", (W * 0.35, BY(-700), 900), c, 2200, 700, LIGHTS["key"], (1.0, 0.95, 0.88))
+    area("strip_l", (-650, BY(H * 0.45), 300), c, 80, 2200, LIGHTS["left"], (1.0, 0.97, 0.93))
+    area("strip_r", (W + 650, BY(H * 0.50), 260), c, 80, 2200, LIGHTS["right"], (0.80, 0.88, 1.0))
+    area("strip_t", (W * 0.5, BY(-650), 280), c, 2600, 80, LIGHTS["top"])
+    # the product-shot reflector: a big panel above the faceplate whose emission fades from the upper left; the camera
+    # never sees it, the dark dielectric anodising and the knobs reflect it as a soft studio gradient
+    rm = bpy.data.materials.new("reflector"); rm.use_nodes = True
+    nt = rm.node_tree; nt.nodes.remove(nt.nodes["Principled BSDF"])
+    em = nt.nodes.new("ShaderNodeEmission"); em.inputs["Color"].default_value = (1.0, 0.985, 0.96, 1)
+    tc = nt.nodes.new("ShaderNodeTexCoord"); sep = nt.nodes.new("ShaderNodeSeparateXYZ")
+    nt.links.new(tc.outputs["Generated"], sep.inputs["Vector"])
+    # diagonal ramp: 1 at the upper left (x 0, y 1) to 0 at the lower right, eased
+    # top-to-bottom: full at the top edge, a third at the bottom, slightly brighter to the left
+    d = nt.nodes.new("ShaderNodeMath"); d.operation = "MULTIPLY_ADD"; d.inputs[1].default_value = 1.0; d.inputs[2].default_value = 0.0
+    nt.links.new(sep.outputs["Y"], d.inputs[0])
+    r = nt.nodes.new("ShaderNodeMapRange"); r.inputs["From Min"].default_value = 0.15; r.inputs["From Max"].default_value = 0.95
+    r.inputs["To Min"].default_value = 0.30; r.inputs["To Max"].default_value = 1.0
+    r.interpolation_type = "SMOOTHSTEP"; nt.links.new(d.outputs["Value"], r.inputs["Value"])
+    mul = nt.nodes.new("ShaderNodeMath"); mul.operation = "MULTIPLY"; mul.inputs[1].default_value = LIGHTS["reflector"]
+    nt.links.new(r.outputs["Result"], mul.inputs[0]); nt.links.new(mul.outputs["Value"], em.inputs["Strength"])
+    nt.links.new(em.outputs["Emission"], nt.nodes["Material Output"].inputs["Surface"])
+    refl = S.box("reflector", W / 2, BY(H / 2), 900, W * 1.6, H * 1.8, 1.0, rm)
+    refl.visible_camera = False; refl.visible_shadow = False; refl.visible_diffuse = False; refl.visible_transmission = False
     glass = [o for o in bpy.data.objects if o.name.startswith(("coverglass", "lcd", "iolcd", "presetlcd", "meterlcd", "keywell", "oled"))]
     if glass:
         coll = bpy.data.collections.new("glass_no_key")
         for o in glass: coll.objects.link(o)
-        for name in ("key", "fill", "graze"):
+        for name in ("key", "strip_l", "strip_r", "strip_t", "reflector"):
             lo = bpy.data.objects.get(name)
             if lo is None: continue
             lo.light_linking.receiver_collection = coll
             for co in coll.collection_objects: co.light_linking.link_state = "EXCLUDE"
     w = bpy.data.worlds.new("w"); w.use_nodes = True
-    w.node_tree.nodes["Background"].inputs["Color"].default_value = (0.035, 0.035, 0.038, 1)
-    w.node_tree.nodes["Background"].inputs["Strength"].default_value = 0.9
+    w.node_tree.nodes["Background"].inputs["Color"].default_value = (0.025, 0.025, 0.028, 1)
+    w.node_tree.nodes["Background"].inputs["Strength"].default_value = LIGHTS["world"]
     bpy.context.scene.world = w
 
 def setup(R, samples, transparent):
     sc = bpy.context.scene
     sc.render.engine = "CYCLES"; sc.cycles.device = "CPU"; sc.cycles.samples = samples
     sc.cycles.use_denoising = True
-    sc.view_settings.view_transform = "AgX"; sc.view_settings.look = "None"; sc.view_settings.exposure = EXPOSURE
+    sc.view_settings.view_transform = "AgX"; sc.view_settings.look = LOOK; sc.view_settings.exposure = EXPOSURE
     sc.render.film_transparent = transparent
     sc.render.resolution_percentage = 100
     sc.render.image_settings.file_format = "PNG"; sc.render.image_settings.color_mode = "RGBA" if transparent else "RGB"
     sc.render.use_persistent_data = True
 
+TILT = 14.0   # degrees: the camera looks slightly down on the panel (you see the top side of every raised part)
+
 def ortho(cx, cy, w, h, R):
-    cam = bpy.data.cameras.new("cam"); cam.type = "ORTHO"; cam.ortho_scale = max(w, h); cam.clip_end = 5000
-    co = S.link(bpy.data.objects.new("cam", cam)); co.location = (cx, BY(cy), 1500)
+    """Orthographic camera tilted TILT degrees about x, looking down the panel from slightly above, aimed at (cx, cy)
+    on the plate plane. It renders h*cos(TILT) units tall; stretch_back() restores the plate plane (z = 0) exactly to
+    the editor's coordinates, so only raised parts move (by z*tan(TILT) downward) and show their upper sides."""
+    t = math.radians(TILT)
+    cam = bpy.data.cameras.new("cam"); cam.type = "ORTHO"; cam.ortho_scale = w; cam.sensor_fit = "HORIZONTAL"; cam.clip_end = 6000
+    co = S.link(bpy.data.objects.new("cam", cam))
+    target = Vector((cx, BY(cy), 0.0))
+    co.location = target + Vector((0.0, math.sin(t), math.cos(t))) * 2000.0
+    co.rotation_euler = (-t, 0.0, 0.0)         # -t about x: the view axis tips toward -y (down the panel)
     sc = bpy.context.scene; sc.camera = co
-    sc.render.resolution_x, sc.render.resolution_y = int(round(w * R)), int(round(h * R))
+    sc.render.resolution_x, sc.render.resolution_y = int(round(w * R)), int(round(h * R * math.cos(t)))
     return co
+
+def stretch_back(path, w_px, h_px):
+    from PIL import Image
+    im = Image.open(path)
+    im.resize((w_px, h_px), Image.LANCZOS).save(path)
 
 def render_to(path):
     bpy.context.scene.render.filepath = path
@@ -344,7 +401,8 @@ def strip_of(out, name, frames, cell, z, R, samples, build):
 def stack(tiles, out):
     from PIL import Image
     ims = [Image.open(t).convert("RGBA") for t in tiles]
-    w, h = ims[0].size
+    w = ims[0].size[0]; h = w
+    ims = [im.resize((w, h), Image.LANCZOS) for im in ims]   # undo the tilt's vertical compression
     import numpy as np
     # feather the outer 6 % of every cell to zero alpha: nothing can end in a hard edge at the cell border
     yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
@@ -367,7 +425,7 @@ def glass_overlay(panel_path, out, R):
     crop = im[y0:y0 + h, x0:x0 + w]
     lum = crop.mean(axis=2)
     base = np.percentile(lum, 8)
-    a = np.clip((lum - base) * 3.2, 0.0, 0.35)
+    a = np.clip((lum - base) * 2.0, 0.0, 0.12)   # glass reflections stay faint: no glare over the plot
     rgba = np.zeros((h, w, 4), np.float32)
     rgba[..., :3] = np.clip(crop / np.maximum(lum[..., None], 1e-4) * 0.85, 0, 1)
     rgba[..., 3] = a
@@ -398,6 +456,7 @@ def main():
             sc.render.border_min_x, sc.render.border_max_x = x / W, (x + w) / W
             sc.render.border_min_y, sc.render.border_max_y = 1 - (y + h) / H, 1 - y / H
         png = os.path.join(out, "_panel.png"); render_to(png)
+        if not CROP: stretch_back(png, int(round(W * a.R)), int(round(H * a.R)))
         if CROP:
             from PIL import Image
             Image.open(png).convert("RGB").save(os.path.join(out, "crop.png")); os.remove(png); return
