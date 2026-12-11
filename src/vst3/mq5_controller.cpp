@@ -44,6 +44,15 @@ tresult PLUGIN_API Controller::initialize(FUnknown* context) {
     return kResultOk;
 }
 
+void Controller::sendRevision(int rev) {
+    local.bank[size_t(local.activeBank)].rev = rev;
+    if (IPtr<IMessage> msg = owned(allocateMessage())) {
+        msg->setMessageID(kRevMessage);
+        msg->getAttributes()->setInt("rev", rev);
+        sendMessage(msg);
+    }
+}
+
 tresult PLUGIN_API Controller::setComponentState(IBStream* state) {
     if (!state) return kResultFalse;
     std::vector<uint8_t> blob;
@@ -52,6 +61,7 @@ tresult PLUGIN_API Controller::setComponentState(IBStream* state) {
     if (!mq5::deserializeState(blob.data(), blob.size(), ps)) return kResultFalse;
     const auto& T = mq5::paramTable();
     for (int i = 0; i < mq5::kParamCount; ++i) setParamNormalized(T[size_t(i)].id, ps.bank[0].norm[size_t(i)]);
+    local.bank[size_t(local.activeBank)].rev = ps.bank[0].rev;   // the processor's sound is authoritative
     return kResultOk;
 }
 

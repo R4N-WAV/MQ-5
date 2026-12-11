@@ -1,6 +1,7 @@
 #include "vst3/mq5_processor.h"
 
 #include <cmath>
+#include <algorithm>
 #include <cstring>
 #include "pluginterfaces/vst/ivstmessage.h"
 #include "pluginterfaces/base/ibstream.h"
@@ -58,6 +59,18 @@ tresult PLUGIN_API Processor::connect(IConnectionPoint* other) {
     return r;
 }
 
+// The controller announces the sound revision of a sound it loads (A/B toggle, preset, Init, Copy): it is not a
+// host parameter, so it travels as a message and is applied at the next block boundary.
+tresult PLUGIN_API Processor::notify(IMessage* message) {
+    if (message && message->getMessageID() && std::strcmp(message->getMessageID(), kRevMessage) == 0) {
+        int64 rev = mq5::kSoundRevisionCurrent;
+        if (message->getAttributes() && message->getAttributes()->getInt("rev", rev) == kResultOk)
+            rev_.store(int(std::clamp<int64>(rev, 0, mq5::kSoundRevisionCurrent)));
+        return kResultOk;
+    }
+    return AudioEffect::notify(message);
+}
+
 // After each block (audio thread): module activity for the editor's live curves.
 void Processor::publishLive(int n) noexcept {
     auto& L = *live_;
@@ -98,6 +111,7 @@ tresult PLUGIN_API Processor::setActive(TBool state) {
         mq5::Config c; c.rate = processSetup.sampleRate; c.maxBlock = processSetup.maxSamplesPerBlock; c.channels = channels();
         // apply shadow (state may have been set while inactive)
         for (int i = 0; i < mq5::kParamCount; ++i) engine_.setParamImmediate(mq5::paramTable()[size_t(i)].id, shadow_[size_t(i)].load());
+        engine_.setSoundRevision(rev_.load());
         if (!engine_.prepare(c)) return kResultFalse;
         events_.assign(size_t(1) << 16, mq5::ParamEvent{0, 0, 0.0});
         silence_.assign(size_t(std::max(1, c.maxBlock)), 0.0);
@@ -124,6 +138,7 @@ tresult PLUGIN_API Processor::process(ProcessData& data) {
         for (int i = 0; i < mq5::kParamCount; ++i) engine_.setParamImmediate(mq5::paramTable()[size_t(i)].id, snap->norm[size_t(i)]);
         engine_.setAudition(-1, mq5::AuditionKind::None);
     }
+    engine_.setSoundRevision(rev_.load(std::memory_order_relaxed));   // no-op unless it changed
     // 2) parameter queues -> events (each queue is offset-ordered; engine links per parameter)
     int nev = 0;
     if (auto* pc = data.inputParameterChanges) {
@@ -195,6 +210,7 @@ tresult PLUGIN_API Processor::setState(IBStream* state) {
     // applied exactly (settled) on the next setActive(true); while processing, the wait-free
     // handoff applies it at the next block boundary with the normal transition behaviour.
     for (int i = 0; i < mq5::kParamCount; ++i) shadow_[size_t(i)].store(snd.norm[size_t(i)]);
+    rev_.store(snd.rev);   // pre-0.3.0 states have no revision record -> legacy laws
     pending_.back() = snd;
     pending_.publish();
     return kResultOk;
@@ -204,6 +220,7 @@ tresult PLUGIN_API Processor::getState(IBStream* state) {
     if (!state) return kResultFalse;
     mq5::PluginState ps = mq5::defaultState();
     for (int i = 0; i < mq5::kParamCount; ++i) ps.bank[0].norm[size_t(i)] = shadow_[size_t(i)].load();
+    ps.bank[0].rev = rev_.load();
     ps.bank[1] = ps.bank[0];
     const auto blob = mq5::serializeState(ps, /*includeView=*/false);   // audio state only
     int32 written = 0;

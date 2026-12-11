@@ -28,6 +28,7 @@ public:
     Steinberg::tresult PLUGIN_API setState(Steinberg::IBStream* state) SMTG_OVERRIDE;
     Steinberg::tresult PLUGIN_API getState(Steinberg::IBStream* state) SMTG_OVERRIDE;
     Steinberg::tresult PLUGIN_API connect(Steinberg::Vst::IConnectionPoint* other) SMTG_OVERRIDE;
+    Steinberg::tresult PLUGIN_API notify(Steinberg::Vst::IMessage* message) SMTG_OVERRIDE;
 
 private:
     int channels() const;
@@ -36,6 +37,7 @@ private:
     std::array<std::atomic<double>, mq5::kParamCount> shadow_{};   // latest values for getState (any thread)
     TripleBuffer<mq5::SoundSnapshot> pending_;
     std::atomic<bool> processing_{false};
+    std::atomic<int> rev_{mq5::kSoundRevisionCurrent};   // sound revision of the active sound (EQ/CLIP laws)
     std::vector<double> silence_;
     bool active_{false};
     void publishLive(int n) noexcept;

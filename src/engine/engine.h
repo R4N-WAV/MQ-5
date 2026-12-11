@@ -103,7 +103,7 @@ public:
     double rate() const noexcept { return F_; }
 
     // Diagnostics for tests (not part of the host API)
-    struct Diag { bool linearizeLine{false}; } diag;
+    struct Diag { bool linearizeLine{false}; bool coldPassSwitch{false}; } diag;   // coldPassSwitch: beta.2 ablation
 
 private:
     // ---------------------------------------------------------------- types
@@ -181,6 +181,12 @@ private:
         double eta{};
         dsp::CreativeTap dTap[2]; dsp::OnePole dOne[2];   // DECLIP residual selector at F (band level)
         bool settled{false};   // all R-rate smoothers at target: their ticks are exact no-ops
+        // D3.6 continuously warm pass bank (edge bands in pass shape): all four orders on the current route, so a
+        // slope change starts the incoming slot from fully warmed state instead of a DC-primed cold state.
+        struct PassBank { dsp::OnePole p1; dsp::Cell s12, s18, s24a, s24b; };
+        std::array<PassBank, 2> pb{};
+        std::array<dsp::PassCoef, 4> pbc{};
+        double pbKeyF{-1}, pbKeyQ{-1}; int pbRoute{-1}; bool pbWarm{false};
     };
 
     // ---------------------------------------------------------------- helpers

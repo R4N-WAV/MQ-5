@@ -394,6 +394,7 @@ void Engine::lineTick(double io[2], double mon[2]) noexcept {
     // ---- Group 1: pass filters (B1 HP, B5 LP)
     for (int b : {0, 4}) {
         auto& B = bands_[b];
+        const double busIn[2] = {x[0], x[1]};
         applyGroup(b, x, [](const Cfg& c) { return c.shape == 1; },
             [&](Lane& l, int si, int, double v) {
                 Slot& S = B.slot[si];
@@ -401,6 +402,18 @@ void Engine::lineTick(double io[2], double mon[2]) noexcept {
                     S.passKeyF = B.keyF; S.passKeyQ = B.keyQ; S.passKeySlope = S.cfg.slope;
                     S.pass = dsp::passCoef(b == 0 ? dsp::PassType::HighPass : dsp::PassType::LowPass, S.cfg.slope,
                                            effFreq(std::exp(B.logF.v)), R_, std::exp(B.logQ.v));
+                }
+                if ((l.fresh & kPass) && B.pbWarm && S.cfg.route == B.pbRoute && !diag.coldPassSwitch) {
+                    // warm start from the bank (its state is as of the end of the previous tick)
+                    const auto& W = B.pb[size_t(&l == &S.lane[1] ? 1 : 0)];
+                    l.pass.reset();
+                    switch (S.cfg.slope) {
+                    case 0: l.pass.p1 = W.p1; break;
+                    case 1: l.pass.s[0] = W.s12; break;
+                    case 2: l.pass.p1 = W.p1; l.pass.s[0] = W.s18; break;
+                    default: l.pass.s[0] = W.s24a; l.pass.s[1] = W.s24b; break;
+                    }
+                    l.fresh &= ~unsigned(kPass);
                 }
                 if (l.fresh & kPass) {
                     l.pass.reset(); l.pass.p1.z = v;
@@ -412,6 +425,38 @@ void Engine::lineTick(double io[2], double mon[2]) noexcept {
                 }
                 return l.pass.tick(v, S.pass);
             });
+        // advance the warm bank with the same inputs the pass slots received this tick
+        const Cfg& cc = B.slot[B.cur].cfg;
+        if (cc.shape != 1) { B.pbWarm = false; B.pbRoute = -1; continue; }
+        if (B.pbKeyF != B.keyF || B.pbKeyQ != B.keyQ) {
+            B.pbKeyF = B.keyF; B.pbKeyQ = B.keyQ;
+            for (int sl = 0; sl < 4; ++sl)
+                B.pbc[size_t(sl)] = dsp::passCoef(b == 0 ? dsp::PassType::HighPass : dsp::PassType::LowPass, sl,
+                                                  effFreq(std::exp(B.logF.v)), R_, std::exp(B.logQ.v));
+        }
+        if (cc.route != B.pbRoute) { B.pbRoute = cc.route; B.pbWarm = false; }
+        const bool hp = b == 0;
+        double vin[2] = {0, 0}; int nl = 0;
+        if (nc == 1) { if (dsp::routeAvailableMono(dsp::Route(cc.route))) { vin[0] = busIn[0]; nl = 1; } }
+        else if (cc.route == int(dsp::Route::Stereo)) { vin[0] = busIn[0]; vin[1] = busIn[1]; nl = 2; }
+        else { const auto a = dsp::routeVector(dsp::Route(cc.route)); vin[0] = a.l * busIn[0] + a.r * busIn[1]; nl = 1; }
+        const auto& c0 = B.pbc[0]; const auto& c1 = B.pbc[1]; const auto& c2 = B.pbc[2]; const auto& c3 = B.pbc[3];
+        for (int ln = 0; ln < nl; ++ln) {
+            auto& W = B.pb[size_t(ln)];
+            const double v = vin[ln];
+            if (!B.pbWarm) {   // DC steady state of each section's input (same policy as a fresh lane)
+                W.p1.z = v;
+                cellDC(W.s12, v); cellDC(W.s24a, v);
+                cellDC(W.s18, hp ? 0.0 : v); cellDC(W.s24b, hp ? 0.0 : v);
+            }
+            const auto o1 = W.p1.tick(v, c0.u);
+            const double y1 = hp ? o1.hi : o1.lo;
+            (void)W.s12.tickR(v, c1.g, c1.k[0], c1.recip[0]);
+            (void)W.s18.tickR(y1, c2.g, c2.k[0], c2.recip[0]);
+            const auto oa = W.s24a.tickR(v, c3.g, c3.k[0], c3.recip[0]);
+            (void)W.s24b.tickR(hp ? oa.hi : oa.lo, c3.g, c3.k[1], c3.recip[1]);
+        }
+        B.pbWarm = true;
     }
     // ---- Group 2: static EQ (bells B2-4, shelves on B1/B5 when shape = Shelf)
     for (int b = 0; b < kBands; ++b) {

@@ -76,4 +76,5 @@ inline void liveUnregister(int64_t id) {
     liveRegistry().erase(id);
 }
 constexpr const char* kLiveMessage = "MQ5Live";
+constexpr const char* kRevMessage = "MQ5Rev";   // controller -> processor: sound revision (attribute "rev")
 } // namespace mq5vst
