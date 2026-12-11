@@ -1320,7 +1320,10 @@ private:
     // Every live text that sits in a window is measured; anything wider than its window is counted (test hook).
     void fits(G::Graphics& g, const std::wstring& t, const G::RectF& r, const G::Font* f) const {
         G::RectF box;
-        G::StringFormat fmt(G::StringFormat::GenericTypographic()); fmt.SetFormatFlags(G::StringFormatFlagsNoWrap | G::StringFormatFlagsMeasureTrailingSpaces);
+        // a local format: GDI+'s GenericTypographic() is a cached global that goes stale when GDI+ is shut down
+        // with the last editor and restarted with the next one
+        G::StringFormat fmt(G::StringFormatFlagsNoWrap | G::StringFormatFlagsMeasureTrailingSpaces);
+        fmt.SetTrimming(G::StringTrimmingNone);
         g.MeasureString(t.c_str(), int(t.size()), f, G::PointF(0, 0), &fmt, &box);
         if (box.Width > r.Width + 0.5f || box.Height > r.Height * 1.35f) ++const_cast<FrameStats&>(stats_).clippedText;
     }
