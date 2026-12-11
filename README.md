@@ -1,10 +1,10 @@
-# R4N MQ-5 (v0.1.1, in development)
+# R4N MQ-5 (0.3.0-beta.1, beta)
 
 Windows x64 VST3 audio effect, vendor R4N, primary host FL Studio. This repository
 holds the custom DSP engine, independent lab oracles, tests and (later) the VST3
 wrapper and hardware interface.
 
-**Status: engineering development build. Not an approved release.** See
+**Status: 0.3.0-beta.1 engineering beta (not published). Report: [`docs/v0.3.0-beta.1/REPORT.md`](docs/v0.3.0-beta.1/REPORT.md).** See
 [`docs/TRACEABILITY.md`](docs/TRACEABILITY.md) for the live verification matrix and
 [`docs/PHASE_LOG.md`](docs/PHASE_LOG.md) for per-phase evidence.
 
