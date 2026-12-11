@@ -2,5 +2,6 @@
 - PUMP keeps time when FL is stopped, and CLIP follows the amount knob at any level.
 - Larger, wider panel that resizes from its corner, with every global control along the top and bigger, readable values.
 - New band layout with a detented mode lever and a white settings key, plus a preset browser with Init, favorites and Save As.
+- A rendered hardware panel: black aluminium, real knobs, levers and switches, LED indicators and meters, and a glass-fronted screen.
 - Smoother display while you turn knobs, with one response line coloured by each active PUMP, COMP or CLIP band.
 - This is a beta: please report anything that looks or sounds wrong.
