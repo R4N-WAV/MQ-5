@@ -79,9 +79,10 @@ Window 1000×611 (the CI desktop is 1024×768, so first launch was fitted to it)
 |---|---|---|
 | 83546dd (15 ms timer) idle | 16.0 / 32.0 / 46.9 / 46.9 ms | 4.3 / 5.4 / 5.7 ms |
 | 83546dd 1 kHz drag | 15.7 / 31.3 / 31.5 / 31.8 ms | 7.5 / 9.4 / 10.6 ms |
-| 6dbc4e5 (vsync frame clock) | see CI log of that run (filled in below when available) | |
+| 2787b78 (vsync frame clock) idle | 27.8 / 31.9 / 43.5 / 44.6 ms (clock ticks: 22.6 / 31.6 / 40.9 / 44.6) | 2.6 / 3.3 / 3.7 ms |
+| 2787b78 1 kHz drag | 21.2 / 31.8 / 42.1 / 44.9 ms (clock ticks: 19.3 / 31.6 / 42.1 / 44.8) | 4.4 / 6.2 / 7.2 ms |
 
-Paint stays below 11 ms even during the 1 kHz drag. With the plain Windows timer the interval quantises to 15.6 ms
+Paint stays below 7.2 ms even during the 1 kHz drag, and paint intervals follow the frame clock's ticks. On this GPU-less CI VM the compositor itself (DwmFlush) ticks irregularly (p50 about 20 ms), so the VM's display, not the editor, sets the measured rate. The S4 target is unverified until it is measured on real hardware. With the plain Windows timer the interval quantises to 15.6 ms
 ticks, which is why the frame clock was added. Target (S4) for 60 Hz: p95 ≤ 20.8 ms, p99 ≤ 25 ms. R4N's own trace
 in FL at native size is still required (S4).
 
