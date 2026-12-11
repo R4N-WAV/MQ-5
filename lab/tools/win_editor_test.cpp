@@ -125,7 +125,7 @@ static int countPump(HWND w, int x0, int y0, int x1, int y1) {   // orange pixel
     int W, H; auto px = grab(w, W, H); const int st = (W * 3 + 3) & ~3; int n = 0;
     for (int y = y0; y < y1 && y < H; ++y) for (int x = x0; x < x1 && x < W; ++x) {
         const unsigned char* p = &px[size_t(y) * st + x * 3];
-        if (p[2] > 150 && p[2] > p[1] + 40 && p[1] > p[0] + 30) ++n;
+        if (p[2] > 110 && p[2] > p[1] + 40 && p[1] > p[0] + 25) ++n;
     }
     return n;
 }

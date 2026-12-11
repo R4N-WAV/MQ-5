@@ -862,32 +862,6 @@ private:
         std::array<bool, 5> act{};
         for (int b = 0; b < 5; ++b) act[size_t(b)] = mode(b) != 0 && phys(amountId(b)) != 0.0 && norm(bp(b, mq5::pid::BandBypass)) < 0.5;
         auto dynAt = [&](double f) { double s = 0; for (int b = 0; b < 5; ++b) if (act[size_t(b)]) s += modDb_[size_t(b)] * moduleShape(b, f); return s; };
-        // module curves: each dynamic band is its own curve in its colour, flat at 0 dB until the module acts
-        for (int b = 0; b < 5; ++b) {
-            if (!act[size_t(b)]) continue;
-            const G::Color c = amountColor(b);
-            // over the band's own region only (where its shape is above 3 %), so curves of different bands never stack
-            std::vector<G::PointF> pts;
-            for (int i = 0; i <= 300; ++i) {
-                const double f = 20.0 * std::pow(1000.0, i / 300.0), sh = moduleShape(b, f);
-                if (sh < 0.03) continue;
-                pts.push_back({fx(f), dy(modDb_[size_t(b)] * sh)});
-            }
-            if (pts.size() < 2) continue;
-            std::vector<G::PointF> poly = pts;
-            poly.push_back({pts.back().X, dy(0)}); poly.push_back({pts.front().X, dy(0)});
-            G::SolidBrush fb(withA(c, 54)); g.FillPolygon(&fb, poly.data(), int(poly.size()));
-            G::Pen glow(withA(c, 60), 4.0f * kk); glow.SetLineJoin(G::LineJoinRound); g.DrawLines(&glow, pts.data(), int(pts.size()));
-            G::Pen pen(withA(c, 235), std::max(1.0f, 1.5f * kk)); pen.SetLineJoin(G::LineJoinRound); g.DrawLines(&pen, pts.data(), int(pts.size()));
-            // label above the band: name, mode and setting, in the module colour
-            const float x = fx(std::clamp(phys(bp(b, mq5::pid::Freq)), 20.0, 20000.0));
-            wchar_t t[64];
-            if (mode(b) == 1) swprintf(t, 64, L"B%d PUMP %ls", b + 1, amountText(b).c_str());
-            else swprintf(t, 64, L"B%d %ls", b + 1, amountText(b).c_str());
-            for (wchar_t* q = t; *q; ++q) if (*q == L'-') *q = 0x2212;
-            const float tw = 120 * kk, tx = std::clamp(x - tw / 2, x0, x1 - tw);
-            textAt(g, t, {tx, y0 + 3 * kk, tw, 14 * kk}, fCrtB_.get(), withA(c, 235));
-        }
         auto drawTrace = [&](const std::vector<double>& db, const G::Color& c, bool glowOn) {
             std::vector<G::PointF> pts;
             for (size_t i = 0; i < T.f.size(); ++i) if (T.f[i] >= 20 && T.f[i] <= 20000) pts.push_back({fx(T.f[i]), dy(db[i] + dynAt(T.f[i]))});
@@ -903,6 +877,32 @@ private:
         if (!T.f.empty()) {
             if (split) { drawTrace(T.dbR, G::Color(255, 150, 156, 166), false); drawTrace(T.dbL, G::Color(255, 246, 248, 252), true); }
             else drawTrace(T.dbL, G::Color(255, 246, 248, 252), true);
+        }
+        // module curves, on top of the EQ curve: each dynamic band is its own curve in its colour, flat at 0 dB until the module acts
+        for (int b = 0; b < 5; ++b) {
+            if (!act[size_t(b)]) continue;
+            const G::Color c = amountColor(b);
+            // over the band's own region only (where its shape is above 3 %), so curves of different bands never stack
+            std::vector<G::PointF> pts;
+            for (int i = 0; i <= 300; ++i) {
+                const double f = 20.0 * std::pow(1000.0, i / 300.0), sh = moduleShape(b, f);
+                if (sh < 0.03) continue;
+                pts.push_back({fx(f), dy(modDb_[size_t(b)] * sh)});
+            }
+            if (pts.size() < 2) continue;
+            std::vector<G::PointF> poly = pts;
+            poly.push_back({pts.back().X, dy(0)}); poly.push_back({pts.front().X, dy(0)});
+            G::SolidBrush fb(withA(c, 54)); g.FillPolygon(&fb, poly.data(), int(poly.size()));
+            G::Pen glow(withA(c, 60), 4.0f * kk); glow.SetLineJoin(G::LineJoinRound); g.DrawLines(&glow, pts.data(), int(pts.size()));
+            G::Pen pen(withA(c, 240), std::max(1.2f, 2.0f * kk)); pen.SetLineJoin(G::LineJoinRound); g.DrawLines(&pen, pts.data(), int(pts.size()));
+            // label above the band: name, mode and setting, in the module colour
+            const float x = fx(std::clamp(phys(bp(b, mq5::pid::Freq)), 20.0, 20000.0));
+            wchar_t t[64];
+            if (mode(b) == 1) swprintf(t, 64, L"B%d PUMP %ls", b + 1, amountText(b).c_str());
+            else swprintf(t, 64, L"B%d %ls", b + 1, amountText(b).c_str());
+            for (wchar_t* q = t; *q; ++q) if (*q == L'-') *q = 0x2212;
+            const float tw = 120 * kk, tx = std::clamp(x - tw / 2, x0, x1 - tw);
+            textAt(g, t, {tx, y0 + 3 * kk, tw, 14 * kk}, fCrtB_.get(), withA(c, 235));
         }
         // tube: faint scan lines and a vignette towards the curved edges of the glass (cached per size)
         if (!tube_) buildTube();
