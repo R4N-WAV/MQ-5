@@ -1,7 +1,5 @@
-- Tighter EQ cuts: at the same settings a bell now cuts the shape you heard in Pro-Q, without the nasal, dull result. Older projects keep their sound.
-- PUMP keeps time when FL is stopped, and CLIP follows the amount knob at any level.
-- Larger, wider panel that resizes from its corner, with every global control along the top and bigger, readable values.
-- New band layout with a detented mode lever and a white settings key, plus a preset browser with Init, favorites and Save As.
-- A rendered hardware panel: black aluminium, real knobs, levers and switches, LED indicators and meters, and a glass-fronted screen.
-- Smoother display while you turn knobs, with one response line coloured by each active PUMP, COMP or CLIP band.
+- Re-lit hardware panel: studio lighting like a product photo, brushed black anodised aluminium, and a slight top-down view so the knobs, levers and keys read as real objects.
+- The screen no longer shows a bright glare: the glass is darker and cleaner, so the response line and spectrum read clearly.
+- Everything from 0.3.0-beta.1 is included: tighter EQ cuts matching Pro-Q (older projects keep their sound), PUMP that keeps time when FL is stopped, CLIP that follows the amount knob, the larger resizable panel and the preset browser.
+- No change to the sound since 0.3.0-beta.1; projects saved with it open unchanged.
 - This is a beta: please report anything that looks or sounds wrong.
