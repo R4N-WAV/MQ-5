@@ -164,6 +164,7 @@ static double renderRms(IAudioProcessor* proc, const std::vector<std::pair<Param
 }
 
 int main(int argc, char** argv) {
+    std::setvbuf(stdout, nullptr, _IONBF, 0);   // progress is visible even if the run is stopped
     if (argc < 3) { std::printf("usage: %s <MQ-5.vst3 dll> <out-dir>\n", argv[0]); return 2; }
     const std::string out = argv[2];
     HMODULE mod = LoadLibraryA(argv[1]);
@@ -425,7 +426,9 @@ int main(int argc, char** argv) {
             return 0;
         };
         HANDLE th = CreateThread(nullptr, 0, audioThread, &au, 0, nullptr);
+        std::printf("INFO  audio thread started\n");
         pump(1600);   // ~1.6 s of playback; capture while it still plays
+        std::printf("INFO  playback pumped\n");
         const double displayAfter = regionMean(ed, 60, 40, 840, 230);
         CHECK(displayAfter > displayBefore + 1.0, "input/output spectrum shows on the display while audio plays (mean %.1f -> %.1f)", displayBefore, displayAfter);
         const int warm = countPump(ed, 60, 40, 840, 250);
