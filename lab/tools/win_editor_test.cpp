@@ -388,7 +388,10 @@ int main(int argc, char** argv) {
         RedrawWindow(ed, nullptr, nullptr, RDW_INVALIDATE | RDW_UPDATENOW); pump(100);
         CHECK(saveBmp(ed, out + "/editor_extremes.bmp"), "longest values render (editor_extremes.bmp)");
         CHECK(sh->clippedText == before, "no readout or legend overflows its window at the longest values (%d overflow(s))", sh->clippedText - before);
-        for (int i = 0; i < std::min(4, sh->clippedText - before); ++i) std::printf("INFO  overflow: %ls\n", sh->what[(sh->clippedText - 1 - i) % 4]);
+        for (int i = 0; i < std::min(4, sh->clippedText - before); ++i) {
+            char nb[160] = {}; WideCharToMultiByte(CP_UTF8, 0, sh->what[(sh->clippedText - 1 - i) % 4], -1, nb, 159, nullptr, nullptr);
+            std::printf("INFO  overflow: %s\n", nb);
+        }
         clickAt(topBtn(4)); clickAt(topBtn(4));   // back to +-6 dB
         P(1, 0.0); P(2, 0.0);
     }

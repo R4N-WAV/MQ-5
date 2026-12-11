@@ -1328,7 +1328,8 @@ private:
         g.MeasureString(t.c_str(), int(t.size()), f, G::PointF(0, 0), &fmt, &box);
         if (box.Width > r.Width + 0.5f || box.Height > r.Height * 1.35f) {
             auto& st = const_cast<FrameStats&>(stats_);
-            swprintf(st.clippedWhat[st.clippedText % 4], 64, L"%ls (%.0f/%.0f px)", t.c_str(), box.Width, r.Width);
+            const std::wstring w = t + L" (" + std::to_wstring(int(box.Width)) + L"/" + std::to_wstring(int(r.Width)) + L" px)";
+            wcsncpy(st.clippedWhat[st.clippedText % 4], w.c_str(), 63); st.clippedWhat[st.clippedText % 4][63] = 0;
             ++st.clippedText;
         }
     }
