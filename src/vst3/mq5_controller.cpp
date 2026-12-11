@@ -6,6 +6,7 @@
 #include "vst3/mq5_editor.h"
 #include "pluginterfaces/base/ibstream.h"
 #include "pluginterfaces/base/ustring.h"
+#include "pluginterfaces/vst/ivstmessage.h"
 
 using namespace Steinberg;
 using namespace Steinberg::Vst;
@@ -98,5 +99,13 @@ ParamValue PLUGIN_API Controller::normalizedParamToPlain(ParamID id, ParamValue 
 ParamValue PLUGIN_API Controller::plainParamToNormalized(ParamID id, ParamValue v) {
     const int i = mq5::paramIndex(id);
     return i < 0 ? v : mq5::toNormalized(mq5::paramTable()[size_t(i)], v);
+}
+tresult PLUGIN_API Controller::notify(IMessage* message) {
+    if (message && message->getMessageID() && std::string(message->getMessageID()) == kLiveMessage) {
+        int64 id = 0;
+        if (message->getAttributes() && message->getAttributes()->getInt("id", id) == kResultOk) live = liveLookup(id);
+        return kResultOk;
+    }
+    return EditController::notify(message);
 }
 } // namespace mq5vst

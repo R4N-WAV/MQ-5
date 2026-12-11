@@ -121,7 +121,10 @@ if(MQ5_BUILD_VST3)
     # Editor + audio smoke test that loads the built DLL like a host (runs on Windows or under Wine).
     add_executable(mq5_win_editor_test lab/tools/win_editor_test.cpp
       ${MQ5_VST3_SDK_DIR}/public.sdk/source/common/memorystream.cpp
-      ${MQ5_VST3_SDK_DIR}/public.sdk/source/vst/hosting/parameterchanges.cpp)
+      ${MQ5_VST3_SDK_DIR}/public.sdk/source/vst/hosting/parameterchanges.cpp
+      ${MQ5_VST3_SDK_DIR}/public.sdk/source/vst/hosting/hostclasses.cpp
+      ${MQ5_VST3_SDK_DIR}/public.sdk/source/vst/hosting/pluginterfacesupport.cpp
+      ${MQ5_VST3_SDK_DIR}/public.sdk/source/vst/utility/stringconvert.cpp)
     target_link_libraries(mq5_win_editor_test PRIVATE sdk user32 gdi32)
   endif()
   if(NOT TARGET sdk_hosting)

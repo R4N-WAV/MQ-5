@@ -1,5 +1,7 @@
 #pragma once
+#include <memory>
 #include "engine/state.h"
+#include "vst3/mq5_live.h"
 #include "public.sdk/source/vst/vsteditcontroller.h"
 
 namespace mq5vst {
@@ -15,6 +17,11 @@ public:
     Steinberg::Vst::ParamValue PLUGIN_API normalizedParamToPlain(Steinberg::Vst::ParamID id, Steinberg::Vst::ParamValue v) SMTG_OVERRIDE;
     Steinberg::Vst::ParamValue PLUGIN_API plainParamToNormalized(Steinberg::Vst::ParamID id, Steinberg::Vst::ParamValue v) SMTG_OVERRIDE;
     Steinberg::IPlugView* PLUGIN_API createView(Steinberg::FIDString name) SMTG_OVERRIDE;
+    Steinberg::tresult PLUGIN_API notify(Steinberg::Vst::IMessage* message) SMTG_OVERRIDE;
+
+    /// Live spectrum and module activity from the processor (null until the host connects the two, or if it runs
+    /// the processor in another process).
+    std::shared_ptr<LiveLink> live;
 
     // Project-only view state and local A/B snapshots (D10.2). New instances: visible, +-6 dB.
     mq5::PluginState local = mq5::defaultState();

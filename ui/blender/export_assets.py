@@ -31,6 +31,7 @@ def setup_render(samples, transparent):
     sc.render.image_settings.file_format = "PNG"
     sc.render.image_settings.color_mode = "RGBA" if transparent else "RGB"
     sc.render.resolution_percentage = 100
+    sc.render.use_persistent_data = True   # dial frames: keep the synced scene between frames (only the rotation changes)
 
 
 def render_to(path):
@@ -38,10 +39,26 @@ def render_to(path):
     bpy.ops.render.render(write_still=True)
 
 
+def apply_mono():
+    """The black-and-white edition (R4N, 0.2.0-beta.2): the realism study's scene (realism_study.py) as plug-in layers.
+    Airy layout, white-phosphor CRT, no printed scales or readouts (the plug-in prints numbered scales live),
+    imperfection layers and modelled screws, the dark room lit faintly by the display (visibility level B)."""
+    global PALETTE
+    import mono_studies as M
+    S.set_layout("airy")
+    S.VIEW = "Standard"; S.DISPLAY.update(type="crt")
+    S.SCENE.update(ticks=False, readouts=False, rowlab_x=44, detail=True, strip_minimal=True, live_btn_labels=True)
+    S.LIGHT.update(studio=False, world=2.0, screen=4.0, readouts=0.0, screen_color=(0.86, 0.90, 1.0), spill=1.5e5,
+                   spill_w=1000, spill_h=140, spill_y=10, spill_z=160, spill_tilt=-70, graze=6e6)
+    S.PALETTES["mono"] = M.PAL
+    PALETTE = "mono"
+
+
 def sprite_scene(cx, cy, cell, res):
     """Empty scene with shared lights, a shadow-catcher panel and an ortho camera framing (cx, cy)."""
     bpy.ops.wm.read_factory_settings(use_empty=True)
     mats = S.make_mats(S.PALETTES[PALETTE])
+    if S.SCENE.get("detail"): S.detail_mats(mats)
     catcher = S.box("catcher", cx, cy, -6, 600, 600, 12, mats["panel"])
     catcher.is_shadow_catcher = True
     S.lights_and_world()
@@ -95,7 +112,10 @@ def main():
     ap.add_argument("--world", type=float, default=0.0, help="ambient (world) strength override")
     ap.add_argument("--key", type=float, default=0.0, help="key light energy override")
     ap.add_argument("--panel", default="", help="override the panel base colour, linear 'r,g,b' (brightness studies)")
+    ap.add_argument("--look", default="midnight", choices=["midnight", "mono"])
+    ap.add_argument("--rows", default="amt,frq,q,io", help="mono: which dial strips to render")
     a = ap.parse_args(sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else sys.argv[1:])
+    if a.look == "mono": apply_mono()
     if a.panel: S.PALETTES[PALETTE]["panel"] = tuple(float(v) for v in a.panel.split(","))
     if a.world: S.LIGHT["world"] = a.world
     if a.key: S.LIGHT["key"] = a.key
@@ -112,7 +132,22 @@ def main():
 
     # Dials: one master strip (D = 100) at the B3 amount position, downsampled per dial size.
     CELL = 1.8  # cell edge in units of D (dial + tick-free margin for the shadow)
-    if a.only in ("", "knob"):
+    if a.only in ("", "knob") and a.look == "mono":
+        # one strip per row, rendered where that row sits: the display's light falls off down the panel
+        for name, d, row, x in (("amt", S.D_AMT, S.ROW_AMT, S.COLS[2]), ("frq", S.D_FRQ, S.ROW_FRQ, S.COLS[2]),
+                                ("q", S.D_Q, S.ROW_Q, S.COLS[2]), ("io", 40.0, S.ROW_GLOBAL, S.IO_X[0])):
+            if name not in a.rows.split(","): continue
+            cx, cy = x, S.ycoord(row)
+            px = round(CELL * d * R); res = round(px * 1.25)
+            mats = sprite_scene(cx, cy, CELL * d, res); setup_render(a.samples, True)
+            piv = rotor("dial_" + name, d, cx, cy, mats, 102)
+            paths = []
+            for i in range(a.frames):
+                piv.rotation_euler = (0, 0, -math.radians(S.value_angle(i / (a.frames - 1))))
+                p = os.path.join(tmp, f"{name}_{i:03d}.png"); render_to(p); paths.append(p)
+            stack(paths, os.path.join(out, f"knob_{name}.png"), px, soft=True)
+            meta[f"knob_{name}"] = (px, a.frames)
+    if a.only in ("", "knob") and a.look != "mono":
         D = S.D_AMT; cx, cy = S.COLS[2], S.ycoord(S.ROW_AMT)
         res = round(CELL * D * MASTER)
         mats = sprite_scene(cx, cy, CELL * D, res); setup_render(a.samples, True)
@@ -138,7 +173,7 @@ def main():
         px = round(cell * R); stack(paths, os.path.join(out, "sel.png"), px, soft=True); meta["sel"] = (px, 4)
 
     if a.only in ("", "lever"):
-        cx, cy = S.COLS[0] + 46, S.ycoord(S.ROW_SEL)
+        cx, cy = S.COLS[0] + S.LEVER_DX, S.ycoord(S.ROW_SEL)
         cell = 40.0; res = round(cell * MASTER * 2)
         for band in ("b1", "b5"):
             paths = []

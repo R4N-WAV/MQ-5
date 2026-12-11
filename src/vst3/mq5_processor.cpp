@@ -1,6 +1,8 @@
 #include "vst3/mq5_processor.h"
 
+#include <cmath>
 #include <cstring>
+#include "pluginterfaces/vst/ivstmessage.h"
 #include "pluginterfaces/base/ibstream.h"
 #include "pluginterfaces/vst/ivstparameterchanges.h"
 #include "pluginterfaces/vst/ivstprocesscontext.h"
@@ -41,7 +43,35 @@ tresult PLUGIN_API Processor::initialize(FUnknown* context) {
     addAudioOutput(STR16("Stereo Out"), SpeakerArr::kStereo);
     return kResultOk;
 }
-tresult PLUGIN_API Processor::terminate() { return AudioEffect::terminate(); }
+tresult PLUGIN_API Processor::terminate() { liveUnregister(liveId_); return AudioEffect::terminate(); }
+
+// Tell the controller where the live view data is (see vst3/mq5_live.h).
+tresult PLUGIN_API Processor::connect(IConnectionPoint* other) {
+    const tresult r = AudioEffect::connect(other);
+    if (r == kResultTrue) {
+        if (IPtr<IMessage> msg = owned(allocateMessage())) {
+            msg->setMessageID(kLiveMessage);
+            msg->getAttributes()->setInt("id", liveId_);
+            sendMessage(msg);
+        }
+    }
+    return r;
+}
+
+// After each block (audio thread): module activity for the editor's live curves.
+void Processor::publishLive(int n) noexcept {
+    auto& L = *live_;
+    const auto& m = engine_.meters();
+    for (int b = 0; b < 5; ++b) {
+        L.dynDb[size_t(b)].store(float(m.band[size_t(b)].gainDb), std::memory_order_relaxed);
+        const double e = engine_.takeClipEnergy(b);   // accumulated at the 2x line rate
+        const double rms = n > 0 ? std::sqrt(e / (2.0 * n)) : 0.0;
+        L.clipDb[size_t(b)].store(float(-20.0 * std::log10(1.0 + 4.0 * rms)), std::memory_order_relaxed);
+        const double pk = engine_.takeDeclipPeak(b);
+        L.declipDb[size_t(b)].store(float(20.0 * std::log10(1.0 + 2.0 * pk)), std::memory_order_relaxed);
+    }
+    L.blocks.fetch_add(1, std::memory_order_relaxed);
+}
 
 tresult PLUGIN_API Processor::setBusArrangements(SpeakerArrangement* inputs, int32 numIns, SpeakerArrangement* outputs, int32 numOuts) {
     // Matching mono->mono and stereo->stereo only; reject anything else without altering state.
@@ -54,6 +84,7 @@ tresult PLUGIN_API Processor::canProcessSampleSize(int32 s) { return (s == kSamp
 
 tresult PLUGIN_API Processor::setupProcessing(ProcessSetup& setup) {
     if (!mq5::supportedRate(setup.sampleRate)) return kResultFalse;   // clear setup failure
+    live_->rate.store(setup.sampleRate);
     return AudioEffect::setupProcessing(setup);
 }
 
@@ -135,13 +166,20 @@ tresult PLUGIN_API Processor::process(ProcessData& data) {
         const double* ip[2] = {in.channelBuffers64[0], nc > 1 ? in.channelBuffers64[1] : nullptr};
         double* op[2] = {out.channelBuffers64[0], nc > 1 ? out.channelBuffers64[1] : nullptr};
         if (!ip[0] || !op[0] || (nc > 1 && (!ip[1] || !op[1]))) return kResultOk;
+        const bool view = live_->viewOn.load(std::memory_order_relaxed);
+        if (view) live_->pre.write(ip[0], ip[1], n);   // before: in and out may alias
         engine_.process<double>(ip, op, n, events_.data(), nev, tr);
+        if (view) live_->post.write(op[0], op[1], n);
     } else {
         const float* ip[2] = {in.channelBuffers32[0], nc > 1 ? in.channelBuffers32[1] : nullptr};
         float* op[2] = {out.channelBuffers32[0], nc > 1 ? out.channelBuffers32[1] : nullptr};
         if (!ip[0] || !op[0] || (nc > 1 && (!ip[1] || !op[1]))) return kResultOk;
+        const bool view = live_->viewOn.load(std::memory_order_relaxed);
+        if (view) live_->pre.write(ip[0], ip[1], n);   // before: in and out may alias
         engine_.process<float>(ip, op, n, events_.data(), nev, tr);
+        if (view) live_->post.write(op[0], op[1], n);
     }
+    publishLive(n);
     out.silenceFlags = 0;   // the engine drains its own state; never claim silence
     return kResultOk;
 }

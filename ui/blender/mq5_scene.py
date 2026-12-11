@@ -340,7 +340,9 @@ _MAP_CACHE = {}
 
 def _map(nt, co, name, seed, tile=400.0):
     img = _MAP_CACHE.get(name)
-    if img is None or img.name not in bpy.data.images:
+    try: stale = img is None or img.name not in bpy.data.images
+    except ReferenceError: stale = True   # the scene was reset (sprite renders): load again
+    if stale:
         img = bpy.data.images.load(os.path.join(MAPS_DIR, name + ".png"), check_existing=True)
         img.colorspace_settings.name = "Non-Color"; _MAP_CACHE[name] = img
     mp = nt.nodes.new("ShaderNodeMapping")
@@ -525,7 +527,8 @@ def build(palette, state, view, production=False):
             text(f"{b}_pal", "HP" if i == 0 else "LP", cx + LEVER_DX, ycoord(ROW_SEL) - 21, 0.5, 6.0, mats["print"])
         # contextual settings button
         box(f"{b}_btn", cx, ycoord(ROW_BTN), 2.5, 128, 24, 5, mats["button"], bevel=3)
-        text(f"{b}_btnl", "SETTINGS" if production else f"{modes[i]} SETTINGS", cx, ycoord(ROW_BTN), 5.2, 8.0, mats["label"])
+        if not (production and SCENE.get("live_btn_labels")):   # mono: the plug-in prints "<MODE> SETTINGS" itself
+            text(f"{b}_btnl", "SETTINGS" if production else f"{modes[i]} SETTINGS", cx, ycoord(ROW_BTN), 5.2, 8.0, mats["label"])
         if ROW_NAME is None: text(f"{b}_name", f"B{i+1}", cx - 74, ycoord(ROW_AMT) + 44, 0.5, 11.0, mats["print"], "LEFT")
         else: text(f"{b}_name", f"BAND {i+1}", cx, ycoord(ROW_NAME), 0.5, 8.5, mats["print"])
     for row, lab in ((ROW_AMT, "AMOUNT"), (ROW_FRQ, "FREQUENCY"), (ROW_Q, "Q")):

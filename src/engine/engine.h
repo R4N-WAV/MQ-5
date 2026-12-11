@@ -85,6 +85,9 @@ public:
     void markDiscontinuity() noexcept;
 
     const Meters& meters() const noexcept { return meters_; }
+    /// View activity (audio thread, after process): band b's clip correction energy and declip peak since the last call.
+    double takeClipEnergy(int b) noexcept { const double e = bands_[size_t(b)].clipEnergyAcc; bands_[size_t(b)].clipEnergyAcc = 0.0; return e; }
+    double takeDeclipPeak(int b) noexcept { const double p = meters_.band[size_t(b)].declipPeak; meters_.band[size_t(b)].declipPeak = 0.0; return p; }
 
     // ---- Analyzer post tap (D13): wait-free SPSC ring, written only while enabled (view visible).
     // Captures the normal output before temporary audition. Never affects audio (T14).

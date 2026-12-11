@@ -5,6 +5,7 @@
 #include "engine/engine.h"
 #include "engine/state.h"
 #include "public.sdk/source/vst/vstaudioeffect.h"
+#include "vst3/mq5_live.h"
 #include "vst3/triple_buffer.h"
 
 namespace mq5vst {
@@ -26,6 +27,7 @@ public:
     Steinberg::uint32 PLUGIN_API getTailSamples() SMTG_OVERRIDE;
     Steinberg::tresult PLUGIN_API setState(Steinberg::IBStream* state) SMTG_OVERRIDE;
     Steinberg::tresult PLUGIN_API getState(Steinberg::IBStream* state) SMTG_OVERRIDE;
+    Steinberg::tresult PLUGIN_API connect(Steinberg::Vst::IConnectionPoint* other) SMTG_OVERRIDE;
 
 private:
     int channels() const;
@@ -36,5 +38,8 @@ private:
     std::atomic<bool> processing_{false};
     std::vector<double> silence_;
     bool active_{false};
+    void publishLive(int n) noexcept;
+    std::shared_ptr<LiveLink> live_ = std::make_shared<LiveLink>();
+    int64_t liveId_ = liveRegister(live_);
 };
 } // namespace mq5vst

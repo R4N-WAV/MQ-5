@@ -1,6 +1,5 @@
-- MQ-5 now opens with its own panel in FL Studio instead of an empty window, with every band, knob and switch ready to use.
-- Knobs turn slowly enough to dial in exact settings; hold Shift for even finer moves.
-- Double-click any knob to reset it, or right-click it to type a value such as 2.5k or +6.
-- Each band has a settings bar for its channel, slope, pump timing and other details.
-- Updating no longer leaves an old copy behind for FL Studio to find twice.
-- This is a beta: the sound is complete, the final look of the panel is still being designed.
+- The new black panel: black and white hardware with a glowing white display, and numbers printed around every knob so you dial in by reading the scale.
+- The display now shows your audio's spectrum as it plays: the input as a faint field, the output brighter on top.
+- Each PUMP, COMP and CLIP band draws its own coloured curve that moves with what the band is doing, so a pump sits flat and dips on the beat.
+- The settings button under each band now names its mode, such as PUMP SETTINGS.
+- This is a beta: please report anything that looks or sounds wrong.
