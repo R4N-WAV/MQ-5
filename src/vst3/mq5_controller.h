@@ -25,6 +25,7 @@ public:
 
     // Project-only view state and local A/B snapshots (D10.2). New instances: visible, +-6 dB.
     mq5::PluginState local = mq5::defaultState();
+    bool restoredFromProject = false;   // setState() restored a saved project (size migration of old projects)
     /// Tell the processor the sound revision of the sound just loaded into the active bank (A/B, preset, Init).
     void sendRevision(int rev);
 };

@@ -72,6 +72,7 @@ tresult PLUGIN_API Controller::setState(IBStream* state) {
     mq5::PluginState ps;
     if (!mq5::deserializeState(blob.data(), blob.size(), ps)) return kResultFalse;
     local = ps;   // restored instance keeps its own (possibly compact) view; never a global preference
+    restoredFromProject = true;
     return kResultOk;
 }
 tresult PLUGIN_API Controller::getState(IBStream* state) {

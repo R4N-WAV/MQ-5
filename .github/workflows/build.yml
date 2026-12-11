@@ -119,6 +119,21 @@ jobs:
           Get-Content host-test.txt
           if ($p.ExitCode -ne 0) { throw "host test failed ($($p.ExitCode))" }
 
+      - name: Editor screenshots as PNG in the log (reviewable where artifact downloads are not available)
+        if: always()
+        shell: pwsh
+        run: |
+          Add-Type -AssemblyName System.Drawing
+          foreach ($f in Get-ChildItem shots -Filter *.bmp -ErrorAction SilentlyContinue) {
+            $img = [System.Drawing.Image]::FromFile($f.FullName)
+            $ms = New-Object System.IO.MemoryStream
+            $img.Save($ms, [System.Drawing.Imaging.ImageFormat]::Png); $img.Dispose()
+            $b64 = [Convert]::ToBase64String($ms.ToArray())
+            Write-Output "=====PNG-BEGIN $($f.BaseName)====="
+            for ($i = 0; $i -lt $b64.Length; $i += 8000) { Write-Output $b64.Substring($i, [Math]::Min(8000, $b64.Length - $i)) }
+            Write-Output "=====PNG-END====="
+          }
+
       - name: Keep the editor screenshots from real Windows
         if: always()
         uses: actions/upload-artifact@v4

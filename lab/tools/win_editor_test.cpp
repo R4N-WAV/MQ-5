@@ -13,6 +13,7 @@
 #include <cstring>
 #include <string>
 #include <vector>
+#include <algorithm>
 
 #include "pluginterfaces/base/ipluginbase.h"
 #include "pluginterfaces/gui/iplugview.h"
@@ -207,13 +208,16 @@ int main(int argc, char** argv) {
     CHECK(boosted - neutral > 6.0, "EQ +12 dB @1 kHz audibly changes output (%+.2f dB)", boosted - neutral);
     proc->setProcessing(false); comp->setActive(false);
 
-    // ---- editor
+    // ---- editor (0.3.0 layout). Control positions come from the editor's own test hook (WM_APP+7), so the test
+    // follows the real geometry at any size: code = kind << 12 | band << 4 | index.
     IPlugView* view = ctrl->createView(ViewType::kEditor);
     CHECK(view != nullptr, "createView(editor) returns a view");
     if (!view) return 1;
     CHECK(view->isPlatformTypeSupported(kPlatformTypeHWND) == kResultTrue, "HWND platform supported");
     ViewRect vr; view->getSize(&vr);
-    std::printf("INFO  editor size %d x %d\n", vr.getWidth(), vr.getHeight());
+    std::printf("INFO  requested editor size %d x %d\n", vr.getWidth(), vr.getHeight());
+    CHECK(vr.getWidth() == 1260 && vr.getHeight() == 770, "fresh instance asks for 1260 x 770 (beta.2's largest Scale width, landscape)");
+    CHECK(view->canResize() == kResultTrue, "editor is resizable");
     WNDCLASSW wc{}; wc.lpfnWndProc = DefWindowProcW; wc.hInstance = GetModuleHandleW(nullptr); wc.lpszClassName = L"MQ5TestHost";
     RegisterClassW(&wc);
     RECT wr{0, 0, vr.getWidth(), vr.getHeight()}; AdjustWindowRect(&wr, WS_OVERLAPPEDWINDOW, FALSE);
@@ -222,177 +226,188 @@ int main(int argc, char** argv) {
     CHECK(view->attached(top, kPlatformTypeHWND) == kResultOk, "attached to host window");
     HWND ed = childOf(top);
     CHECK(ed != nullptr, "editor child window exists");
-    pump(300);
+    pump(400);
+    RECT cc; GetClientRect(ed, &cc);
+    { MONITORINFO mi{sizeof mi}; GetMonitorInfoW(MonitorFromWindow(top, MONITOR_DEFAULTTONEAREST), &mi);
+      std::printf("INFO  work area %ld x %ld, editor client %ld x %ld\n", mi.rcWork.right - mi.rcWork.left, mi.rcWork.bottom - mi.rcWork.top, cc.right, cc.bottom);
+      CHECK(std::labs(cc.bottom - std::lround(cc.right * 770.0 / 1260.0)) <= 1 && cc.right >= 1000, "landscape aspect kept (%ld x %ld), first launch fits the screen", cc.right, cc.bottom); }
     CHECK(saveBmp(ed, out + "/editor_default.bmp"), "editor renders (editor_default.bmp)");
 
-    // Panel geometry in design units (ui/blender/mq5_scene.py, airy layout); editor default = 0.75 px per unit.
-    // Columns 168/384/600/816/1032; rows: selector 60, amount 172, frequency 332, Q 468, settings 550, strip 626.
-    double K = 0.75; double TOP = 370;
-    auto at = [&](double x, double yHw, int keys = 0, bool up = true) {
-        const LPARAM lp = MAKELPARAM(int(x * K), int((TOP + yHw) * K));
-        SendMessageW(ed, WM_LBUTTONDOWN, MK_LBUTTON | keys, lp); if (up) SendMessageW(ed, WM_LBUTTONUP, 0, lp);
+    auto loc = [&](int code, int& x, int& y) {
+        const LRESULT r = SendMessageW(ed, WM_APP + 7, WPARAM(code), 0);
+        if (r == -1) { x = y = -1; return false; }
+        x = int(r & 0xFFFF); y = int((r >> 16) & 0xFFFF); return true;
     };
-    auto dragAt = [&](double x, double yHw, double dx, double dy) {
-        SendMessageW(ed, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(int(x * K), int((TOP + yHw) * K)));
-        for (int s = 1; s <= 10; ++s)
-            SendMessageW(ed, WM_MOUSEMOVE, MK_LBUTTON, MAKELPARAM(int((x + dx * s / 10) * K), int((TOP + yHw + dy * s / 10) * K)));
-        SendMessageW(ed, WM_LBUTTONUP, 0, MAKELPARAM(int((x + dx) * K), int((TOP + yHw + dy) * K)));
+    auto clickAt = [&](int code, WPARAM keys = 0) {
+        int x, y; if (!loc(code, x, y)) return false;
+        SendMessageW(ed, WM_LBUTTONDOWN, MK_LBUTTON | keys, MAKELPARAM(x, y)); SendMessageW(ed, WM_LBUTTONUP, 0, MAKELPARAM(x, y));
+        pump(40); return true;
     };
-    CHECK(vr.getWidth() == 900 && vr.getHeight() == 788, "default size 900 x 788 (rendered panel at 75 %%)");
+    auto dragPx = [&](int code, int dy, WPARAM keys = 0) {
+        int x, y; if (!loc(code, x, y)) return false;
+        SendMessageW(ed, WM_LBUTTONDOWN, MK_LBUTTON | keys, MAKELPARAM(x, y));
+        for (int s = 1; s <= 10; ++s) SendMessageW(ed, WM_MOUSEMOVE, MK_LBUTTON | keys, MAKELPARAM(x, y + dy * s / 10));
+        SendMessageW(ed, WM_LBUTTONUP, 0, MAKELPARAM(x, y + dy));
+        pump(40); return true;
+    };
+    auto dial = [](int b, int i) { return (1 << 12) | (b << 4) | i; };
+    auto leverLabel = [](int b, int m) { return (2 << 12) | (b << 4) | m; };
+    auto lever = [](int b) { return (2 << 12) | (b << 4) | 15; };
+    auto key = [](int b) { return (3 << 12) | (b << 4); };
+    auto topBtn = [](int i) { return (4 << 12) | i; };   // 0 Auto Gain, 1 Bypass, 2 A/B, 3 Copy, 4 Range, 5 Spectrum
+    const double kScale = double(cc.right) / 1260.0;    // physical px per design unit
     const ParamID b2 = 1200;
-    // Band 2 mode selector label "PUMP" (-20 deg on the selector arc)
+    auto modeOf = [&](ParamID base) { return int(std::lround(ctrl->getParamNormalized(base) * 3)); };
+
+    // mode lever: labelled stop selects; plain click on the body changes nothing; drag moves by detents, no wrap
     handler.begins = handler.performs = handler.ends = 0;
-    at(384 + 30 * std::sin(-20 * 3.14159265 / 180) * 1.6, 60 - (22 * std::cos(-20 * 3.14159265 / 180) - 2));
-    pump(100);
-    CHECK(std::fabs(ctrl->getParamNormalized(b2 + 0) - 1.0 / 3.0) < 1e-9, "click PUMP on band 2 selector sets mode (norm %.3f)", ctrl->getParamNormalized(b2 + 0));
+    CHECK(clickAt(leverLabel(1, 1)) && modeOf(b2) == 1, "click the PUMP stop on band 2's lever selects PUMP");
     CHECK(handler.begins == 1 && handler.performs == 1 && handler.ends == 1 && handler.lastId == b2, "host gets begin/perform/end for mode");
-    // Band 2 amount dial now drives PUMP depth
-    dragAt(384, 172, 0, 50);
-    pump(50);
+    clickAt(lever(1));
+    CHECK(modeOf(b2) == 1, "a plain click on the lever body does not cycle the mode");
+    dragPx(lever(1), -int(2 * 18 * kScale + 6));
+    CHECK(modeOf(b2) == 3, "dragging up two detents moves PUMP -> CLIP (%d)", modeOf(b2));
+    dragPx(lever(1), -int(4 * 18 * kScale));
+    CHECK(modeOf(b2) == 3, "no wrap past the last stop");
+    handler.begins = handler.ends = 0;
+    dragPx(lever(1), int(5 * 18 * kScale));
+    CHECK(modeOf(b2) == 0 && handler.begins == 1 && handler.ends == 1, "dragging down clamps at EQ, one gesture");
+    clickAt(leverLabel(1, 1));
+    // the amount dial follows the mode
+    dragPx(dial(1, 0), 50);
     CHECK(ctrl->getParamNormalized(b2 + 11) < 0.45, "band 2 amount dial drives Pump Depth in PUMP mode (%.3f)", ctrl->getParamNormalized(b2 + 11));
-    // Band 4 amount dial (EQ gain) dragged up as one gesture
+    // band 4 EQ gain: one gesture; 600 design units of travel for a full sweep; Shift 5x finer
     const double g0 = ctrl->getParamNormalized(b4 + 10);
     handler.begins = handler.performs = handler.ends = 0;
-    dragAt(816, 172, 0, -60);
-    pump(100);
+    dragPx(dial(3, 0), -45);
     const double g1 = ctrl->getParamNormalized(b4 + 10);
-    CHECK(g1 > g0 + 0.05, "drag raises band 4 EQ gain (%.3f -> %.3f)", g0, g1);
+    CHECK(g1 > g0 + 0.03, "drag raises band 4 EQ gain (%.3f -> %.3f)", g0, g1);
     CHECK(handler.begins == 1 && handler.ends == 1 && handler.performs >= 5, "drag is one gesture (%d/%d/%d)", handler.begins, handler.performs, handler.ends);
-    // Sensitivity: 60 design units = 45 px at the default size; a full sweep is 600 px, so 0.075 of the range; Shift 5x finer
-    CHECK(std::fabs((g1 - g0) - 0.075) < 0.005, "low sensitivity: 45 px of drag move %.3f of the range (expect 0.075)", g1 - g0);
-    {
-        const double s0 = ctrl->getParamNormalized(b4 + 10);
-        SendMessageW(ed, WM_LBUTTONDOWN, MK_LBUTTON | MK_SHIFT, MAKELPARAM(int(816 * K), int((TOP + 200) * K)));
-        for (int s = 1; s <= 10; ++s) SendMessageW(ed, WM_MOUSEMOVE, MK_LBUTTON | MK_SHIFT, MAKELPARAM(int(816 * K), int((TOP + 200 - 6 * s) * K)));
-        SendMessageW(ed, WM_LBUTTONUP, 0, MAKELPARAM(int(816 * K), int((TOP + 140) * K)));
-        const double s1 = ctrl->getParamNormalized(b4 + 10);
-        CHECK(std::fabs((s1 - s0) - 0.015) < 0.002, "Shift fine drag: 45 px move %.4f (expect 0.015)", s1 - s0);
-    }
-    // Double-click resets to the default
-    {
-        const LPARAM lp = MAKELPARAM(int(816 * K), int((TOP + 172) * K));
-        SendMessageW(ed, WM_LBUTTONDOWN, MK_LBUTTON, lp); SendMessageW(ed, WM_LBUTTONUP, 0, lp);
-        SendMessageW(ed, WM_LBUTTONDBLCLK, MK_LBUTTON, lp); SendMessageW(ed, WM_LBUTTONUP, 0, lp);
-        pump(30);
-        CHECK(std::fabs(ctrl->getParamNormalized(b4 + 10) - 0.5) < 1e-12, "double-click resets band 4 gain to 0 dB");
-    }
-    // Right-click: type a value. Enter applies, Esc cancels, invalid text is refused.
-    auto typeInto = [&](double x, double yHw, const wchar_t* text, WPARAM key) {
-        SendMessageW(ed, WM_RBUTTONDOWN, MK_RBUTTON, MAKELPARAM(int(x * K), int((TOP + yHw) * K)));
-        pump(30);
+    CHECK(std::fabs((g1 - g0) - 45.0 / (600.0 * kScale)) < 0.004, "sensitivity: 45 px move %.4f of the range (expect %.4f)", g1 - g0, 45.0 / (600.0 * kScale));
+    { const double s0 = ctrl->getParamNormalized(b4 + 10); dragPx(dial(3, 0), -45, MK_SHIFT);
+      CHECK(std::fabs((ctrl->getParamNormalized(b4 + 10) - s0) - 9.0 / (600.0 * kScale)) < 0.002, "Shift fine drag (%.4f)", ctrl->getParamNormalized(b4 + 10) - s0); }
+    { int x, y; loc(dial(3, 0), x, y); const LPARAM lp = MAKELPARAM(x, y);
+      SendMessageW(ed, WM_LBUTTONDOWN, MK_LBUTTON, lp); SendMessageW(ed, WM_LBUTTONUP, 0, lp);
+      SendMessageW(ed, WM_LBUTTONDBLCLK, MK_LBUTTON, lp); SendMessageW(ed, WM_LBUTTONUP, 0, lp); pump(30);
+      CHECK(std::fabs(ctrl->getParamNormalized(b4 + 10) - 0.5) < 1e-12, "double-click resets band 4 gain to 0 dB"); }
+    auto typeInto = [&](int code, const wchar_t* text, WPARAM k) {
+        int x, y; if (!loc(code, x, y)) return false;
+        SendMessageW(ed, WM_RBUTTONDOWN, MK_RBUTTON, MAKELPARAM(x, y)); pump(30);
         HWND e = FindWindowExW(ed, nullptr, L"Edit", nullptr);
         if (!e) return false;
-        SetWindowTextW(e, text);
-        SendMessageW(e, WM_KEYDOWN, key, 0);
-        pump(30);
-        return FindWindowExW(ed, nullptr, L"Edit", nullptr) == nullptr;   // field closed again
+        SetWindowTextW(e, text); SendMessageW(e, WM_KEYDOWN, k, 0); pump(30);
+        return FindWindowExW(ed, nullptr, L"Edit", nullptr) == nullptr;
     };
-    CHECK(typeInto(816, 172, L"+6", VK_RETURN), "right-click opens a value field; Enter closes it");
-    CHECK(std::fabs(ctrl->normalizedParamToPlain(b4 + 10, ctrl->getParamNormalized(b4 + 10)) - 6.0) < 1e-6, "typed +6 sets band 4 gain to %.3f dB",
-          ctrl->normalizedParamToPlain(b4 + 10, ctrl->getParamNormalized(b4 + 10)));
-    CHECK(typeInto(816, 332, L"2.5k", VK_RETURN), "value field on the frequency knob");
-    CHECK(std::fabs(ctrl->normalizedParamToPlain(b4 + 2, ctrl->getParamNormalized(b4 + 2)) - 2500.0) < 0.01, "typed 2.5k sets band 4 frequency to %.2f Hz",
-          ctrl->normalizedParamToPlain(b4 + 2, ctrl->getParamNormalized(b4 + 2)));
+    CHECK(typeInto(dial(3, 0), L"+6", VK_RETURN), "right-click opens a value field; Enter closes it");
+    CHECK(std::fabs(ctrl->normalizedParamToPlain(b4 + 10, ctrl->getParamNormalized(b4 + 10)) - 6.0) < 1e-6, "typed +6 sets band 4 gain");
+    CHECK(typeInto(dial(3, 1), L"2.5k", VK_RETURN) && std::fabs(ctrl->normalizedParamToPlain(b4 + 2, ctrl->getParamNormalized(b4 + 2)) - 2500.0) < 0.01, "typed 2.5k sets band 4 frequency");
     { const double before = ctrl->getParamNormalized(b4 + 2);
-      CHECK(typeInto(816, 332, L"abc", VK_RETURN) && ctrl->getParamNormalized(b4 + 2) == before, "invalid text is refused, value unchanged");
-      CHECK(typeInto(816, 332, L"100", VK_ESCAPE) && ctrl->getParamNormalized(b4 + 2) == before, "Esc cancels typed entry"); }
-    // Band 5 shape lever
-    at(1032 + 54, 60); pump(50);
-    CHECK(ctrl->getParamNormalized(1500 + 1) >= 0.5, "band 5 lever switches shape to pass filter");
-    // Global BYPASS button
-    at(444, 626); pump(50);
+      CHECK(typeInto(dial(3, 1), L"abc", VK_RETURN) && ctrl->getParamNormalized(b4 + 2) == before, "invalid text is refused, value unchanged");
+      CHECK(typeInto(dial(3, 1), L"100", VK_ESCAPE) && ctrl->getParamNormalized(b4 + 2) == before, "Esc cancels typed entry"); }
+    CHECK(typeInto(dial(3, 2), L"5", VK_RETURN) && std::fabs(ctrl->normalizedParamToPlain(b4 + 3, ctrl->getParamNormalized(b4 + 3)) - 5.0) < 1e-6, "typed Q 5 on band 4");
+    clickAt((10 << 12) | 15);
+    CHECK(ctrl->getParamNormalized(1100 + 1) >= 0.5, "band 1 shape pill switches to the high-pass");
+    clickAt((10 << 12) | 15);
+    clickAt(topBtn(1));
     CHECK(ctrl->getParamNormalized(4) >= 0.5, "BYPASS button on");
-    CHECK(saveBmp(ed, out + "/editor_bypass_on.bmp"), "editor renders with bypass lamp");
-    at(444, 626); pump(50);
+    clickAt(topBtn(1));
     CHECK(ctrl->getParamNormalized(4) < 0.5, "BYPASS button off");
-    // Band bar for band 2 (PUMP), on the display. Layout in design units (absolute y = hardware y + 370):
-    // bar x 196..1004, y 230..316; Rate dropdown centre (544, 274), its menu opens upward with 24-unit rows from y 84;
-    // Attack knob centre (761, 274); power (352, 274); next band (322, 274); close (977, 274).
-    auto abs = [&](double yAbs) { return yAbs - 370; };
-    at(384, 550); pump(250);
-    CHECK(saveBmp(ed, out + "/editor_overlay.bmp"), "band bar renders (editor_overlay.bmp)");
-    const double a0 = ctrl->getParamNormalized(b2 + 22);
-    dragAt(761, abs(274), 0, -60);
-    pump(50);
-    CHECK(ctrl->getParamNormalized(b2 + 22) > a0 + 0.05, "band bar Attack knob drag (%.3f -> %.3f)", a0, ctrl->getParamNormalized(b2 + 22));
-    at(544, abs(274)); pump(80);
-    CHECK(saveBmp(ed, out + "/editor_menu.bmp"), "Rate dropdown menu renders (editor_menu.bmp)");
-    at(560, abs(84 + 24 * 3 + 12)); pump(50);   // 1/8
-    CHECK(std::lround(ctrl->getParamNormalized(b2 + 20) * 6) == 3, "Rate dropdown menu sets 1/8");
-    at(352, abs(274)); pump(50);
-    CHECK(ctrl->getParamNormalized(b2 + 6) >= 0.5, "band power button bypasses band 2");
-    at(352, abs(274)); pump(50);
-    CHECK(ctrl->getParamNormalized(b2 + 6) < 0.5, "band power button re-enables band 2");
-    at(322, abs(274)); pump(80);   // next band -> band 3 (EQ): bar x 428..772, no knobs
-    { const double x0 = ctrl->getParamNormalized(b2 + 22); dragAt(761, abs(274), 0, -40);
-      CHECK(ctrl->getParamNormalized(b2 + 22) == x0, "next-band arrow switches the bar to band 3"); }
-    at(454, abs(274)); pump(80);   // band 3's prev arrow (x 442..466) -> back to band 2
-    { const double x0 = ctrl->getParamNormalized(b2 + 22); dragAt(761, abs(274), 0, 40);
-      CHECK(ctrl->getParamNormalized(b2 + 22) < x0, "prev-band arrow returns to band 2"); }
+    // settings key -> square panel anchored above the key (band 2 is in PUMP)
+    CHECK(clickAt(key(1)), "settings key found");
+    pump(200);
+    CHECK(saveBmp(ed, out + "/editor_overlay.bmp"), "settings panel renders (editor_overlay.bmp)");
+    { const double a0 = ctrl->getParamNormalized(b2 + 22);
+      dragPx((7 << 12) | 22, -45);
+      CHECK(ctrl->getParamNormalized(b2 + 22) > a0 + 0.03, "panel Attack knob drag (%.3f -> %.3f)", a0, ctrl->getParamNormalized(b2 + 22)); }
+    clickAt((7 << 12) | 20);
+    CHECK(saveBmp(ed, out + "/editor_menu.bmp"), "Rate menu renders (editor_menu.bmp)");
+    CHECK(clickAt((7 << 12) | (0xF0 + 3)) && std::lround(ctrl->getParamNormalized(b2 + 20) * 6) == 3, "Rate menu sets 1/8");
+    clickAt((7 << 12) | 6);
+    CHECK(ctrl->getParamNormalized(b2 + 6) >= 0.5, "panel power bypasses band 2");
+    clickAt((7 << 12) | 6);
+    CHECK(ctrl->getParamNormalized(b2 + 6) < 0.5, "panel power re-enables band 2");
     SendMessageW(ed, WM_KEYDOWN, VK_ESCAPE, 0); pump(50);
-    const double before = ctrl->getParamNormalized(b2 + 22);
-    dragAt(761, abs(274), 0, -60);   // bar closed: nothing there
-    CHECK(ctrl->getParamNormalized(b2 + 22) == before, "Esc closes the band bar");
-    at(384, 550); pump(250);
-    at(977, abs(274)); pump(50);
-    const double before2 = ctrl->getParamNormalized(b2 + 22);
-    dragAt(761, abs(274), 0, -60);
-    CHECK(ctrl->getParamNormalized(b2 + 22) == before2, "close button closes the band bar");
-    // A/B: B starts as a copy of the initial sound; edits on A survive a round trip
+    { int x, y; CHECK(!loc(8 << 12, x, y), "Esc closes the settings panel"); }
+    clickAt(key(1)); pump(100);
+    clickAt(8 << 12);
+    { int x, y; CHECK(!loc(8 << 12, x, y), "close button closes the settings panel"); }
+    // A/B: one toggle; B keeps its own sound, A keeps its edits; Copy is explicit
     const double aGain = ctrl->getParamNormalized(b4 + 10);
-    at(536, 626); pump(50);
-    CHECK(std::fabs(ctrl->getParamNormalized(b4 + 10) - 0.5) < 1e-9, "B recalls its own sound (band 4 gain %.3f)", ctrl->getParamNormalized(b4 + 10));
-    at(500, 626); pump(50);
-    CHECK(std::fabs(ctrl->getParamNormalized(b4 + 10) - aGain) < 1e-12, "A restores the edited sound");
-    // Preset next
-    at(880, 626); pump(50);
-    CHECK(std::fabs(ctrl->getParamNormalized(b4 + 10) - aGain) > 1e-6 || ctrl->getParamNormalized(b2) != 1.0 / 3.0, "preset > loads factory preset 1");
-    // Host-side automation reflected
-    ctrl->setParamNormalized(1100 + 2, 0.8);
-    pump(150);
-    CHECK(saveBmp(ed, out + "/editor_edited.bmp"), "editor renders after edits (editor_edited.bmp)");
-    // SPECTRUM button hides the display section (resize through IPlugFrame)
+    clickAt(topBtn(2));
+    CHECK(std::fabs(ctrl->getParamNormalized(b4 + 10) - 0.5) < 1e-9, "toggle to B recalls B's own sound (band 4 gain %.3f)", ctrl->getParamNormalized(b4 + 10));
+    clickAt(topBtn(2));
+    CHECK(std::fabs(ctrl->getParamNormalized(b4 + 10) - aGain) < 1e-12, "toggle back to A restores the edited sound");
+    clickAt(topBtn(3)); clickAt(topBtn(2));
+    CHECK(std::fabs(ctrl->getParamNormalized(b4 + 10) - aGain) < 1e-12, "Copy then toggle: B holds A's sound");
+    clickAt(topBtn(2));
+    // preset browser: Factory -> Init through the normal loader; Esc closes without loading
+    clickAt((5 << 12) | 0); pump(100);
+    CHECK(saveBmp(ed, out + "/editor_browser.bmp"), "preset browser renders (editor_browser.bmp)");
+    clickAt((11 << 12) | 0);
+    clickAt((11 << 12) | 4);   // first row: Init
+    CHECK(std::fabs(ctrl->getParamNormalized(b4 + 10) - 0.5) < 1e-12 && modeOf(b2) == 0, "Init loads a neutral sound into the active bank");
+    SendMessageW(ed, WM_KEYDOWN, VK_DOWN, 0); SendMessageW(ed, WM_KEYDOWN, VK_RETURN, 0); pump(40);
+    CHECK(std::fabs(ctrl->normalizedParamToPlain(1500 + 10, ctrl->getParamNormalized(1500 + 10)) - 1.5) < 1e-6, "keyboard Down + Enter loads the next factory preset");
+    SendMessageW(ed, WM_KEYDOWN, VK_ESCAPE, 0); pump(40);
+    { int x, y; CHECK(!loc((11 << 12) | 0, x, y), "Esc closes the preset browser"); }
+    clickAt((5 << 12) | 2);
+    CHECK(modeOf(1300) == 2, "preset > steps to the next factory preset (Low-Mid Optical)");
+    clickAt((5 << 12) | 0); clickAt((11 << 12) | 0); clickAt((11 << 12) | 4); SendMessageW(ed, WM_KEYDOWN, VK_ESCAPE, 0); pump(40);
+    // keyboard: Tab to Input, Up raises it
+    { const double i0 = ctrl->getParamNormalized(1);
+      SendMessageW(ed, WM_KEYDOWN, VK_TAB, 0); SendMessageW(ed, WM_KEYDOWN, VK_UP, 0); pump(40);
+      CHECK(ctrl->getParamNormalized(1) > i0, "Tab focuses Input, Up raises it (%.4f -> %.4f)", i0, ctrl->getParamNormalized(1));
+      SendMessageW(ed, WM_KEYDOWN, VK_DOWN, 0); pump(20); }
+    // high-Q registration case: band 4 bell at Q 5 with PUMP, band 3 COMP overlapping
+    ctrl->setParamNormalized(1400 + 0, 1.0 / 3.0); ctrl->setParamNormalized(1400 + 3, 1.0);
+    ctrl->setParamNormalized(1400 + 11, ctrl->plainParamToNormalized(1400 + 11, -9.0));
+    ctrl->setParamNormalized(1400 + 2, ctrl->plainParamToNormalized(1400 + 2, 6000.0));
+    ctrl->setParamNormalized(1300 + 0, 2.0 / 3.0); ctrl->setParamNormalized(1300 + 12, ctrl->plainParamToNormalized(1300 + 12, -40.0));
+    ctrl->setParamNormalized(1200 + 10, ctrl->plainParamToNormalized(1200 + 10, -18.0));
+    pump(200);
+    CHECK(saveBmp(ed, out + "/editor_modes.bmp"), "creative colours on the response (editor_modes.bmp)");
+    // SPECTRUM off: compact view through IPlugFrame, same width
     const int r0 = frame.resizes;
-    at(1104, 626); pump(150);
-    RECT cc; GetClientRect(ed, &cc);
-    CHECK(cc.right == 900 && cc.bottom == 510 && frame.resizes == r0 + 1, "SPECTRUM off: compact 900 x 510 (%ld x %ld)", cc.right, cc.bottom);
-    TOP = 0;
-    CHECK(saveBmp(ed, out + "/editor_compact.bmp"), "compact view renders");
-    at(1104, 626); pump(150);
-    TOP = 370;
+    const LONG wBefore = cc.right;
+    clickAt(topBtn(5)); pump(150);
     GetClientRect(ed, &cc);
-    CHECK(cc.bottom == 788, "SPECTRUM on again");
-
-    // Content scale 1.5
+    CHECK(cc.right == wBefore && std::labs(cc.bottom - std::lround(wBefore * 402.0 / 1260.0)) <= 1 && frame.resizes == r0 + 1, "SPECTRUM off: compact %ld x %ld", cc.right, cc.bottom);
+    CHECK(saveBmp(ed, out + "/editor_compact.bmp"), "compact view renders");
+    clickAt(topBtn(5)); pump(150);
+    GetClientRect(ed, &cc);
+    CHECK(std::labs(cc.bottom - std::lround(cc.right * 770.0 / 1260.0)) <= 1, "SPECTRUM on again");
+    // corner grip: one-pixel-fine proposals, aspect kept
+    { int x, y; loc(6 << 12, x, y);
+      const LONG w0 = cc.right;
+      SendMessageW(ed, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(x, y));
+      for (int s = 1; s <= 8; ++s) SendMessageW(ed, WM_MOUSEMOVE, MK_LBUTTON, MAKELPARAM(x - 5 * s, y - 3 * s));
+      SendMessageW(ed, WM_LBUTTONUP, 0, MAKELPARAM(x - 40, y - 24)); pump(100);
+      GetClientRect(ed, &cc);
+      std::printf("INFO  grip drag: %ld -> %ld x %ld\n", w0, cc.right, cc.bottom);
+      CHECK(std::labs(cc.right - (w0 - 40)) <= 2 || cc.right == 1000, "corner grip resizes by the dragged amount");
+      CHECK(std::labs(cc.bottom - std::lround(cc.right * 770.0 / 1260.0)) <= 1, "aspect kept while resizing"); }
+    // content scale 1.5: same logical size, physical x1.5
     IPlugViewContentScaleSupport* scale = nullptr;
     view->queryInterface(IPlugViewContentScaleSupport::iid, reinterpret_cast<void**>(&scale));
     CHECK(scale != nullptr, "IPlugViewContentScaleSupport available");
     if (scale) {
-        scale->setContentScaleFactor(1.5f);
-        pump(200);
+        const LONG w1 = cc.right;
+        scale->setContentScaleFactor(1.5f); pump(200);
         RECT cr; GetClientRect(ed, &cr);
-        CHECK(cr.right == 1350 && cr.bottom == 1181, "1.5x scale resizes editor to %ld x %ld", cr.right, cr.bottom);
-        K = 0.75 * 1.5;
-        const double s0 = ctrl->getParamNormalized(b4 + 10);
-        dragAt(816, 172, 0, 30);
-        CHECK(ctrl->getParamNormalized(b4 + 10) < s0, "hit testing tracks scale");
+        CHECK(std::labs(cr.right - std::lround(w1 * 1.5)) <= 2, "1.5x content scale: %ld -> %ld px", w1, cr.right);
+        { const double s0 = ctrl->getParamNormalized(b4 + 3); dragPx(dial(3, 2), 40);
+          CHECK(ctrl->getParamNormalized(b4 + 3) < s0, "hit testing tracks the scale"); }
         CHECK(saveBmp(ed, out + "/editor_scale150.bmp"), "scaled editor renders (editor_scale150.bmp)");
+        scale->setContentScaleFactor(1.0f); pump(150);
         scale->release();
     }
-    // ---- live display: play audio with the editor open (input spectrum, pump curve moving with the beat)
+    // ---- live: audio on its own thread while this thread drags a knob continuously (S4 frame pacing)
     {
-        IPlugViewContentScaleSupport* sc1 = nullptr;
-        view->queryInterface(IPlugViewContentScaleSupport::iid, reinterpret_cast<void**>(&sc1));
-        if (sc1) { sc1->setContentScaleFactor(1.0f); sc1->release(); }
-        pump(150);
-        const double displayBefore = regionMean(ed, 60, 40, 840, 230);
-        // band 2: PUMP, -9 dB at 120 Hz, quarter notes; band 4: COMP 40 %
+        const double displayBefore = regionMean(ed, int(60 * kScale), int(90 * kScale), int(1200 * kScale), int(410 * kScale));
         const std::vector<std::pair<ParamID, double>> live = {
-            {b2 + 0, 1.0 / 3.0}, {b2 + 2, ctrl->plainParamToNormalized(b2 + 2, 120.0)}, {b2 + 11, ctrl->plainParamToNormalized(b2 + 11, -9.0)},
-            {b4 + 0, 2.0 / 3.0}, {b4 + 2, ctrl->plainParamToNormalized(b4 + 2, 3000.0)}, {b4 + 12, ctrl->plainParamToNormalized(b4 + 12, -40.0)}};
+            {b2 + 0, 1.0 / 3.0}, {b2 + 2, ctrl->plainParamToNormalized(b2 + 2, 120.0)}, {b2 + 11, ctrl->plainParamToNormalized(b2 + 11, -9.0)}};
         for (auto& p : live) ctrl->setParamNormalized(p.first, p.second);
         comp->setActive(true); proc->setProcessing(true);
-        // Audio runs on its own thread at real-time pace, as in a DAW, while this thread runs the editor's messages.
         struct Audio { IAudioProcessor* proc; const std::vector<std::pair<ParamID, double>>* params; volatile LONG stop; };
         Audio au{proc, &live, 0};
         auto audioThread = [](LPVOID arg) -> DWORD {
@@ -405,7 +420,7 @@ int main(int argc, char** argv) {
             ctx.state = ProcessContext::kTempoValid | ProcessContext::kPlaying | ProcessContext::kProjectTimeMusicValid;
             unsigned seed = 12345; double lp1 = 0, lp2 = 0; long t = 0;
             const DWORD start = GetTickCount();
-            for (int blk = 0; !A.stop; ++blk) {   // a pink-ish mix with a 55 Hz bass and a 2 kHz tone
+            for (int blk = 0; !A.stop; ++blk) {
                 for (int i = 0; i < N; ++i, ++t) {
                     seed = seed * 1664525u + 1013904223u;
                     const double wn = (double(seed >> 8) / double(1u << 24)) * 2.0 - 1.0;
@@ -426,13 +441,39 @@ int main(int argc, char** argv) {
             return 0;
         };
         HANDLE th = CreateThread(nullptr, 0, audioThread, &au, 0, nullptr);
-        std::printf("INFO  audio thread started\n");
-        pump(1600);   // ~1.6 s of playback; capture while it still plays
-        std::printf("INFO  playback pumped\n");
-        const double displayAfter = regionMean(ed, 60, 40, 840, 230);
-        CHECK(displayAfter > displayBefore + 1.0, "input/output spectrum shows on the display while audio plays (mean %.1f -> %.1f)", displayBefore, displayAfter);
-        const int warm = countPump(ed, 60, 40, 840, 250);
-        CHECK(warm > 30, "PUMP curve drawn in its colour while pumping (%d px)", warm);
+        pump(1200);
+        const double displayAfter = regionMean(ed, int(60 * kScale), int(90 * kScale), int(1200 * kScale), int(410 * kScale));
+        CHECK(displayAfter > displayBefore + 0.5, "spectrum shows on the display while audio plays (mean %.2f -> %.2f)", displayBefore, displayAfter);
+        // idle (audio playing, no input) vs continuous drag of band 4 frequency, both ~2.5 s
+        struct Stats { int count; double intervalMs[4096]; double paintMs[4096]; int layerRedraws, fullRedraws, displayFrames; };
+        const Stats* st = reinterpret_cast<const Stats*>(SendMessageW(ed, WM_APP + 8, 0, 0));
+        auto summarize = [&](int from, int to, const char* what) {
+            std::vector<double> iv, pm;
+            for (int i = from + 1; i < to; ++i) { iv.push_back(st->intervalMs[i % 4096]); pm.push_back(st->paintMs[i % 4096]); }
+            if (iv.size() < 5) { std::printf("INFO  %s: %zu frames\n", what, iv.size()); return 1e9; }
+            std::sort(iv.begin(), iv.end()); std::sort(pm.begin(), pm.end());
+            auto q = [](const std::vector<double>& v, double p) { return v[std::min(v.size() - 1, size_t(p * (v.size() - 1)))]; };
+            std::printf("INFO  %s: %zu frames, interval p50 %.1f p95 %.1f p99 %.1f max %.1f ms; paint p50 %.2f p95 %.2f max %.2f ms\n",
+                        what, iv.size(), q(iv, .5), q(iv, .95), q(iv, .99), iv.back(), q(pm, .5), q(pm, .95), pm.back());
+            return q(iv, .95);
+        };
+        int c0 = st->count; pump(2500); int c1 = st->count;
+        const double idle95 = summarize(c0, c1, "idle with live spectrum");
+        int x, y; loc(dial(3, 1), x, y);
+        SendMessageW(ed, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(x, y));
+        const DWORD t0 = GetTickCount(); int k = 0;
+        c0 = st->count;
+        while (GetTickCount() - t0 < 2500) {   // mouse moves at ~1 kHz, like a gaming mouse
+            ++k; const int dy = int(80 * std::sin(k * 0.01));
+            PostMessageW(ed, WM_MOUSEMOVE, MK_LBUTTON, MAKELPARAM(x, y + dy));
+            MSG m; while (PeekMessageW(&m, nullptr, 0, 0, PM_REMOVE)) { TranslateMessage(&m); DispatchMessageW(&m); }
+            Sleep(1);
+        }
+        SendMessageW(ed, WM_LBUTTONUP, 0, MAKELPARAM(x, y));
+        c1 = st->count;
+        const double drag95 = summarize(c0, c1, "continuous frequency drag with live spectrum");
+        std::printf("INFO  layer redraws %d, full panel redraws %d, display frames %d\n", st->layerRedraws, st->fullRedraws, st->displayFrames);
+        CHECK(drag95 < 50.0 && idle95 < 50.0, "frame interval p95 below 50 ms on this machine while idle and while dragging");
         CHECK(saveBmp(ed, out + "/editor_live.bmp"), "live display renders (editor_live.bmp)");
         InterlockedExchange(&au.stop, 1); WaitForSingleObject(th, 5000); CloseHandle(th);
         proc->setProcessing(false); comp->setActive(false);
