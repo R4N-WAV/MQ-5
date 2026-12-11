@@ -30,6 +30,7 @@ static void usage() {
               "  --compensate        remove plug-in latency from the output\n"
               "  --linear            linearize the global line (diagnostic)\n"
               "  --f64               write 64-bit float\n"
+              "  --rev n             sound revision: 0 = beta.2 EQ/CLIP laws, 1 = 0.3.0 (default)\n"
               "  --list              list parameters and presets");
 }
 
@@ -38,6 +39,7 @@ int main(int argc, char** argv) {
     double F = 48000, bpm = 120;
     int block = 512, preset = -1, nc = 2;
     bool comp = false, lin = false, f64 = false;
+    int rev = mq5::dsp::kSoundRevCurrent;
     std::vector<std::pair<uint32_t, double>> sets;
     for (int i = 1; i < argc; ++i) {
         const std::string a = argv[i];
@@ -55,6 +57,7 @@ int main(int argc, char** argv) {
         else if (a == "--compensate") comp = true;
         else if (a == "--linear") lin = true;
         else if (a == "--f64") f64 = true;
+        else if (a == "--rev" && i + 1 < argc) rev = std::atoi(argv[++i]);
         else if (a == "--list") {
             for (auto& p : paramTable()) std::printf("%5u  %-24s %s\n", p.id, p.name, p.unit);
             int k = 0; for (auto& p : factoryPresets()) std::printf("preset %d: %s (listening candidate, not approved)\n", k++, p.name.c_str());
@@ -85,6 +88,7 @@ int main(int argc, char** argv) {
     auto e = makeEngine(F, nc, block);
     if (!e->prepared()) { std::fprintf(stderr, "unsupported configuration (rate %.0f)\n", F); return 1; }
     e->diag.linearizeLine = lin;
+    e->setSoundRevision(rev);
     if (preset >= 0) {
         const auto fp = factoryPresets();
         if (preset >= int(fp.size())) { std::fprintf(stderr, "no preset %d\n", preset); return 2; }

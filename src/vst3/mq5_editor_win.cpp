@@ -401,6 +401,9 @@ struct FrameStats {
     double intervalMs[kN]{};          // time since the previous paint
     double paintMs[kN]{};             // paint duration
     int layerRedraws = 0, fullRedraws = 0, displayFrames = 0;
+    int ticks = 0;                    // frame-clock ticks handled (ring index = ticks % kN)
+    double tickMs[kN]{};              // interval between frame-clock ticks
+    int clockMode = -1;               // 1 = compositor (DwmFlush), 0 = high-resolution timer
 };
 
 // ------------------------------------------------------------------ editor
@@ -589,6 +592,8 @@ private:
         back_.destroy(); panel_.destroy(); top_.destroy(); disp_.destroy();
         for (auto& d : band_) d.destroy();
         knob_.f.clear(); io_.f.clear();
+        // every GDI+ object must be gone before releaseAssets() may shut GDI+ down (removed() -> destructor order)
+        for (auto* f : {&fLabel_, &fValue_, &fBtn_, &fBig_, &fAxis_, &fLever_, &fMenu_, &fMenuB_, &fSmall_}) f->reset();
         fonts_ = false;
     }
     void makeFonts() {
@@ -1955,7 +1960,15 @@ private:
         case WM_ERASEBKGND: return 1;
         case WM_PAINT: self->onPaint(); return 0;
         case WM_TIMER: if (wp == kTimerId) self->onTimer(false); return 0;
-        case kMsgFrame: self->clock_.ack(); self->onTimer(true); return 0;
+        case kMsgFrame: {
+            self->clock_.ack();
+            LARGE_INTEGER t, f; QueryPerformanceCounter(&t); QueryPerformanceFrequency(&f);
+            auto& st = self->stats_;
+            st.tickMs[st.ticks % FrameStats::kN] = self->lastTick_.QuadPart ? double(t.QuadPart - self->lastTick_.QuadPart) * 1000.0 / double(f.QuadPart) : 0.0;
+            self->lastTick_ = t; ++st.ticks; st.clockMode = self->clock_.usingDwm.load();
+            self->onTimer(true);
+            return 0;
+        }
         case WM_SIZE: self->relayout(); return 0;
         case WM_LBUTTONDOWN: self->onDown(GET_X_LPARAM(lp), GET_Y_LPARAM(lp), wp, false); return 0;
         case WM_LBUTTONDBLCLK: self->onDown(GET_X_LPARAM(lp), GET_Y_LPARAM(lp), wp, true); return 0;
@@ -2034,7 +2047,7 @@ private:
     mq5::view::Traces traces_;
     mq5::ViewState polledView_ = controller_->local.view;
     FrameStats stats_;
-    LARGE_INTEGER lastPaint_{};
+    LARGE_INTEGER lastPaint_{}, lastTick_{};
 };
 } // namespace
 

@@ -29,3 +29,10 @@ The uploaded `image.png` has the right size (1200×800) but a different SHA-256 
 
 ## Q5 · Listening
 All seed values (valve mix .04, COMP/EXPAND/DECLIP constants, factory listening candidates) are objective-verified only. Owner listening per D16 is pending; nothing is marked approved.
+
+## Q6 · 0.3.0-beta.1: publish, and confirm the EQ bandwidth convention
+**Publish.** 0.3.0-beta.1 builds and passes CI, but nothing is published. To publish to the R4N Launcher, commit
+`.github/r4n/release.json` with `{"version": "0.3.0-beta.1"}` (or ask Claude to).
+**Bandwidth.** The new bell law (Qe = q/√2) matches your −18 dB/200 Hz/Q 0.7 Pro-Q 4 render to .05 dB RMS. Two more
+Pro-Q renders of `piano_dry.wav` would show whether that holds at other gains and Q: +6 dB @ 2 kHz Q 2.0 and
+−6 dB @ 400 Hz Q 1.4 (Warm, Zero Latency, gain-Q interaction off). See `docs/v0.3.0-beta.1/EQ_MILESTONE.md`.

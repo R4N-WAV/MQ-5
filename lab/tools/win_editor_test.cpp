@@ -450,7 +450,7 @@ int main(int argc, char** argv) {
         const double displayAfter = regionMean(ed, int(60 * kScale), int(90 * kScale), int(1200 * kScale), int(410 * kScale));
         CHECK(displayAfter > displayBefore + 0.5, "spectrum shows on the display while audio plays (mean %.2f -> %.2f)", displayBefore, displayAfter);
         // idle (audio playing, no input) vs continuous drag of band 4 frequency, both ~2.5 s
-        struct Stats { int count; double intervalMs[4096]; double paintMs[4096]; int layerRedraws, fullRedraws, displayFrames; };
+        struct Stats { int count; double intervalMs[4096]; double paintMs[4096]; int layerRedraws, fullRedraws, displayFrames; int ticks; double tickMs[4096]; int clockMode; };
         const Stats* st = reinterpret_cast<const Stats*>(SendMessageW(ed, WM_APP + 8, 0, 0));
         auto summarize = [&](int from, int to, const char* what) {
             std::vector<double> iv, pm;
@@ -462,12 +462,21 @@ int main(int argc, char** argv) {
                         what, iv.size(), q(iv, .5), q(iv, .95), q(iv, .99), iv.back(), q(pm, .5), q(pm, .95), pm.back());
             return q(iv, .95);
         };
-        int c0 = st->count; pump(2500); int c1 = st->count;
+        auto tickSummary = [&](int from, int to, const char* what) {
+            std::vector<double> iv;
+            for (int i = from + 1; i < to; ++i) iv.push_back(st->tickMs[i % 4096]);
+            if (iv.size() < 5) return;
+            std::sort(iv.begin(), iv.end());
+            auto q = [&](double p) { return iv[std::min(iv.size() - 1, size_t(p * (iv.size() - 1)))]; };
+            std::printf("INFO  %s: frame clock (%s) tick p50 %.1f p95 %.1f p99 %.1f max %.1f ms\n", what, st->clockMode == 1 ? "DwmFlush" : "timer", q(.5), q(.95), q(.99), iv.back());
+        };
+        int c0 = st->count, k0 = st->ticks; pump(2500); int c1 = st->count, k1 = st->ticks;
         const double idle95 = summarize(c0, c1, "idle with live spectrum");
+        tickSummary(k0, k1, "idle");
         int x, y; loc(dial(3, 1), x, y);
         SendMessageW(ed, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(x, y));
         const DWORD t0 = GetTickCount(); int k = 0;
-        c0 = st->count;
+        c0 = st->count; k0 = st->ticks;
         while (GetTickCount() - t0 < 2500) {   // mouse moves at ~1 kHz, like a gaming mouse
             ++k; const int dy = int(80 * std::sin(k * 0.01));
             PostMessageW(ed, WM_MOUSEMOVE, MK_LBUTTON, MAKELPARAM(x, y + dy));
@@ -477,6 +486,7 @@ int main(int argc, char** argv) {
         SendMessageW(ed, WM_LBUTTONUP, 0, MAKELPARAM(x, y));
         c1 = st->count;
         const double drag95 = summarize(c0, c1, "continuous frequency drag with live spectrum");
+        tickSummary(k0, st->ticks, "drag");
         std::printf("INFO  layer redraws %d, full panel redraws %d, display frames %d\n", st->layerRedraws, st->fullRedraws, st->displayFrames);
         CHECK(drag95 < 50.0 && idle95 < 50.0, "frame interval p95 below 50 ms on this machine while idle and while dragging");
         CHECK(saveBmp(ed, out + "/editor_live.bmp"), "live display renders (editor_live.bmp)");

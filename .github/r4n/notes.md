@@ -1,5 +1,6 @@
-- The new black panel: black and white hardware with a glowing white display, and numbers printed around every knob so you dial in by reading the scale.
-- The display now shows your audio's spectrum as it plays: the input as a faint field, the output brighter on top.
-- Each PUMP, COMP and CLIP band draws its own coloured curve that moves with what the band is doing, so a pump sits flat and dips on the beat.
-- The settings button under each band now names its mode, such as PUMP SETTINGS.
+- Tighter EQ cuts: at the same settings a bell now cuts the shape you heard in Pro-Q, without the nasal, dull result. Older projects keep their sound.
+- PUMP keeps time when FL is stopped, and CLIP follows the amount knob at any level.
+- Larger, wider panel that resizes from its corner, with every global control along the top and bigger, readable values.
+- New band layout with a detented mode lever and a white settings key, plus a preset browser with Init, favorites and Save As.
+- Smoother display while you turn knobs, with one response line coloured by each active PUMP, COMP or CLIP band.
 - This is a beta: please report anything that looks or sounds wrong.
