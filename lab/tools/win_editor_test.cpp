@@ -68,7 +68,7 @@ static void pump(int ms) {
     const DWORD end = GetTickCount() + DWORD(ms);
     while (GetTickCount() < end) {
         MSG m;
-        while (PeekMessageW(&m, nullptr, 0, 0, PM_REMOVE)) { TranslateMessage(&m); DispatchMessageW(&m); }
+        while (GetTickCount() < end && PeekMessageW(&m, nullptr, 0, 0, PM_REMOVE)) { TranslateMessage(&m); DispatchMessageW(&m); }
         Sleep(5);
     }
 }

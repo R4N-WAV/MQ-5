@@ -287,6 +287,7 @@ private:
         for (ScaledStrip* s : {&amt_, &frq_, &q_, &io_, &sel_, &lever_}) s->f.clear();
         fSmall_.reset(); fRead_.reset(); fBold_.reset(); fTitle_.reset(); oLabel_.reset(); oValue_.reset(); oTitle_.reset(); oSmall_.reset();
         fScale_.reset(); fEnd_.reset(); fIo_.reset(); fBtn_.reset(); fCrt_.reset(); fCrtB_.reset();
+        tube_.reset(); panel_.reset(); panelDirty_ = true;
     }
     void fonts() {
         G::FontFamily fam(L"Segoe UI");
@@ -298,7 +299,8 @@ private:
         fScale_ = mk(8.5, G::FontStyleRegular); fEnd_ = mk(6.8, G::FontStyleBold); fIo_ = mk(7.5, G::FontStyleRegular);
         fBtn_ = mk(8.0, G::FontStyleRegular); fCrt_ = mk(7.5, G::FontStyleRegular); fCrtB_ = mk(8.5, G::FontStyleBold);
     }
-    void invalidate() { if (hwnd_) InvalidateRect(hwnd_, nullptr, FALSE); }
+    void invalidate() { panelDirty_ = true; if (hwnd_) InvalidateRect(hwnd_, nullptr, FALSE); }
+    void invalidateLive() { if (hwnd_) InvalidateRect(hwnd_, nullptr, FALSE); }   // display only: panel cache stays
 
     // ---------------------------------------------------------------- parameters
     static ParamID bp(int b, uint32_t off) { return mq5::pid::band(b + 1) + off; }
@@ -783,6 +785,24 @@ private:
     // ---------------------------------------------------------------- display (white-phosphor CRT)
     static constexpr int kSpecCols = 480;
     void crtPath(G::GraphicsPath& p) { roundRect(p, G::RectF(X(kScrX0), YA(kScrY0), float((kScrX1 - kScrX0) * k()), float((kScrY1 - kScrY0) * k())), float(30 * k())); }
+    void buildTube() {
+        const float ox = std::floor(X(kScrX0)), oy = std::floor(YA(kScrY0));
+        const int w = int(std::ceil(X(kScrX1) - ox)) + 1, h = int(std::ceil(YA(kScrY1) - oy)) + 1;
+        if (w <= 0 || h <= 0) return;
+        tube_ = std::make_unique<G::Bitmap>(w, h, PixelFormat32bppPARGB);
+        G::Graphics t(tube_.get());
+        t.SetSmoothingMode(G::SmoothingModeAntiAlias);
+        t.TranslateTransform(-ox, -oy);
+        G::GraphicsPath crt; crtPath(crt);
+        const float step = std::max(2.0f, std::round(2.0f * float(k())));
+        G::Pen sl(G::Color(20, 0, 0, 0), 1.0f);
+        for (float y = YA(kScrY0); y < YA(kScrY1); y += step) t.DrawLine(&sl, X(kScrX0), y, X(kScrX1), y);
+        G::PathGradientBrush vg(&crt);
+        vg.SetCenterColor(G::Color(0, 0, 0, 0));
+        G::Color edge(150, 0, 0, 0); int n = 1; vg.SetSurroundColors(&edge, &n);
+        vg.SetFocusScales(0.86f, 0.62f);
+        t.FillPath(&vg, &crt);
+    }
     void drawAnalyzer(G::Graphics& g) {
         const float kk = float(k());
         const float x0 = X(kScrX0 + 30), x1 = X(kScrX1 - 30), y0 = YA(kScrY0 + 22), y1 = YA(kScrY1 - 26);
@@ -884,16 +904,11 @@ private:
             if (split) { drawTrace(T.dbR, G::Color(255, 150, 156, 166), false); drawTrace(T.dbL, G::Color(255, 246, 248, 252), true); }
             else drawTrace(T.dbL, G::Color(255, 246, 248, 252), true);
         }
-        // tube: faint scan lines and a vignette towards the curved edges of the glass
-        {
-            const float step = std::max(2.0f, std::round(2.0f * kk));
-            G::Pen sl(G::Color(20, 0, 0, 0), 1.0f);
-            for (float y = YA(kScrY0); y < YA(kScrY1); y += step) g.DrawLine(&sl, X(kScrX0), y, X(kScrX1), y);
-            G::PathGradientBrush vg(&crt);
-            vg.SetCenterColor(G::Color(0, 0, 0, 0));
-            G::Color edge(150, 0, 0, 0); int n = 1; vg.SetSurroundColors(&edge, &n);
-            vg.SetFocusScales(0.86f, 0.62f);
-            g.FillPath(&vg, &crt);
+        // tube: faint scan lines and a vignette towards the curved edges of the glass (cached per size)
+        if (!tube_) buildTube();
+        if (tube_) {
+            g.SetInterpolationMode(G::InterpolationModeNearestNeighbor);
+            g.DrawImage(tube_.get(), int(std::floor(X(kScrX0))), int(std::floor(YA(kScrY0))));
         }
         g.ResetClip();
     }
@@ -1066,7 +1081,28 @@ private:
         G::ImageAttributes ia; ia.SetColorMatrix(&cm);
         g.DrawImage(&layer, G::Rect(0, 0, w, h), 0, 0, w, h, G::UnitPixel, &ia);
     }
+    // The hardware layer (background, knobs, scales, strip) is cached and redrawn only when something on it changes;
+    // live display updates (spectrum, module curves) redraw just the display and the band bar on top of it.
     void paint(G::Graphics& g, int w, int h) {
+        if (!panel_ || int(panel_->GetWidth()) != w || int(panel_->GetHeight()) != h) {
+            panel_ = std::make_unique<G::Bitmap>(w, h, PixelFormat32bppPARGB); panelDirty_ = true;
+        }
+        if (panelDirty_) {
+            G::Graphics pg(panel_.get());
+            paintPanel(pg, w, h);
+            panelDirty_ = false;
+        }
+        g.SetCompositingMode(G::CompositingModeSourceCopy);
+        g.SetInterpolationMode(G::InterpolationModeNearestNeighbor);
+        g.DrawImage(panel_.get(), 0, 0, w, h);
+        g.SetCompositingMode(G::CompositingModeSourceOver);
+        g.SetSmoothingMode(G::SmoothingModeAntiAlias);
+        g.SetTextRenderingHint(G::TextRenderingHintAntiAliasGridFit);
+        if (!bg_) return;
+        if (expanded()) drawAnalyzer(g);
+        if (overlay_ >= 0) drawOverlayAnimated(g, w, h);
+    }
+    void paintPanel(G::Graphics& g, int w, int h) {
         g.SetSmoothingMode(G::SmoothingModeAntiAlias);
         g.SetTextRenderingHint(G::TextRenderingHintAntiAliasGridFit);
         g.SetInterpolationMode(G::InterpolationModeNearestNeighbor);
@@ -1078,7 +1114,6 @@ private:
             textAt(g, L"MQ-5: interface images could not be loaded", G::RectF(0, 0, float(w), float(h)), fBold_.get(), kIvory);
             return;
         }
-        if (expanded()) drawAnalyzer(g);
         using namespace mq5::pid;
         for (int b = 0; b < 5; ++b) {
             const double cx = kCols[b];
@@ -1135,7 +1170,6 @@ private:
         textAt(g, L"‹", RH(762, kRowGlobal, 14, 20), fBold_.get(), kDimIvory);
         textAt(g, L"›", RH(918, kRowGlobal, 14, 20), fBold_.get(), kDimIvory);
         textAt(g, pname, RH(840, kRowGlobal, 150, 20), fRead_.get(), kIvory);
-        if (overlay_ >= 0) drawOverlayAnimated(g, w, h);
     }
     void onPaint() {
         PAINTSTRUCT ps; HDC dc = BeginPaint(hwnd_, &ps);
@@ -1161,8 +1195,9 @@ private:
         if (L.view.rangeIdx != polledView_.rangeIdx || L.activeBank != polledBank_) { polledView_ = L.view; polledBank_ = L.activeBank; changed = true; }
         if (copiedFlash_ > 0 && --copiedFlash_ == 0) changed = true;
         if (overlay_ >= 0 && ovAnim_ < 1.0) { ovAnim_ = std::min(1.0, ovAnim_ + 0.16); changed = true; }
-        if (updateLive()) changed = true;
+        const bool live = updateLive();
         if (changed) invalidate();
+        else if (live) invalidateLive();
     }
 
     // ---------------------------------------------------------------- window class
@@ -1221,6 +1256,8 @@ private:
     ScaledStrip amt_, frq_, q_, io_, sel_, lever_;
     std::unique_ptr<G::Font> fSmall_, fRead_, fBold_, fTitle_, oLabel_, oValue_, oTitle_, oSmall_;
     std::unique_ptr<G::Font> fScale_, fEnd_, fIo_, fBtn_, fCrt_, fCrtB_;
+    std::unique_ptr<G::Bitmap> tube_, panel_;
+    bool panelDirty_ = true;   // scan lines + vignette of the display at the current size
     // live display (spectrum and module curves)
     mq5::view::SpectrumAnalyzer anPre_, anPost_;
     bool anReady_ = false; double anRate_ = 0; uint32_t rdPre_ = 0, rdPost_ = 0, lastBlocks_ = 0;
