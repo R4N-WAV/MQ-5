@@ -612,7 +612,7 @@ private:
         for (auto& d : band_) d.destroy();
         knob_.f.clear(); io_.f.clear(); lever_.f.clear(); key_.f.clear(); toggle_.f.clear(); glassScaled_.reset();
         // every GDI+ object must be gone before releaseAssets() may shut GDI+ down (removed() -> destructor order)
-        for (auto* f : {&fLabel_, &fValue_, &fBtn_, &fBig_, &fAxis_, &fLever_, &fMenu_, &fMenuB_, &fSmall_, &fValueS_}) f->reset();
+        for (auto* f : {&fLabel_, &fValue_, &fBtn_, &fBig_, &fAxis_, &fLever_, &fMenu_, &fMenuB_, &fSmall_, &fValueS_, &fValueIO_}) f->reset();
         fonts_ = false;
     }
     void makeFonts() {
@@ -629,6 +629,7 @@ private:
         fMenuB_ = mk(16.0, G::FontStyleBold);
         fSmall_ = mk(12.0, G::FontStyleRegular);
         fValueS_ = mk(17.5, G::FontStyleBold);     // single-line LCD windows
+        fValueIO_ = mk(15.5, G::FontStyleBold);    // trim windows: "-24.0 dB" must fit
         fonts_ = true;
     }
 
@@ -1320,10 +1321,9 @@ private:
     // Every live text that sits in a window is measured; anything wider than its window is counted (test hook).
     void fits(G::Graphics& g, const std::wstring& t, const G::RectF& r, const G::Font* f) const {
         G::RectF box;
-        // a local format: GDI+'s GenericTypographic() is a cached global that goes stale when GDI+ is shut down
-        // with the last editor and restarted with the next one
-        G::StringFormat fmt(G::StringFormatFlagsNoWrap | G::StringFormatFlagsMeasureTrailingSpaces);
-        fmt.SetTrimming(G::StringTrimmingNone);
+        // measured exactly as textAt() draws it (default format, with its padding: conservative). A local format:
+        // GDI+'s GenericTypographic() is a cached global that goes stale when GDI+ restarts with the next editor.
+        G::StringFormat fmt; fmt.SetFormatFlags(G::StringFormatFlagsNoWrap | G::StringFormatFlagsNoClip);
         g.MeasureString(t.c_str(), int(t.size()), f, G::PointF(0, 0), &fmt, &box);
         if (box.Width > r.Width + 0.5f || box.Height > r.Height * 1.35f) ++const_cast<FrameStats&>(stats_).clippedText;
     }
@@ -1365,7 +1365,7 @@ private:
             const double cx = i == 0 ? kInKnobX : kOutKnobX;
             drawDial(g, io_, norm(id), cx, 32);
             const RectD w = kIoWin[i];
-            lcd(g, paramText(id), {w.x, w.y, w.w - 6, w.h}, fValueS_.get(), kLcd, G::StringAlignmentFar);
+            lcd(g, paramText(id), {w.x + 2, w.y, w.w - 6, w.h}, fValueIO_.get(), kLcd, G::StringAlignmentFar);
             Target t; t.kind = Hit::Dial; t.id = id;
             if (isFocused(t)) focusRing(g, RC(cx, 32, kIoD + 14, kIoD + 14));
         }
@@ -2034,7 +2034,7 @@ private:
     std::array<Dib, 5> band_;
     ScaledStrip knob_, io_, lever_, key_, toggle_;
     std::unique_ptr<G::Bitmap> glassScaled_;
-    std::unique_ptr<G::Font> fLabel_, fValue_, fBtn_, fBig_, fAxis_, fLever_, fMenu_, fMenuB_, fSmall_, fValueS_;
+    std::unique_ptr<G::Font> fLabel_, fValue_, fBtn_, fBig_, fAxis_, fLever_, fMenu_, fMenuB_, fSmall_, fValueS_, fValueIO_;
     bool fonts_ = false;
     bool staticDirty_ = true, topDirty_ = true, dispStaticDirty_ = true, curveDirty_ = true, pending_ = true;
     std::array<bool, 5> bandDirty_{true, true, true, true, true};

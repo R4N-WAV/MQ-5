@@ -376,6 +376,7 @@ int main(int argc, char** argv) {
         struct StatsHead { int count; double a[4096]; double b[4096]; int lr, fr, df; int ticks; double c[4096]; int clockMode; int clippedText; };
         const StatsHead* sh = reinterpret_cast<const StatsHead*>(SendMessageW(ed, WM_APP + 8, 0, 0));
         auto P = [&](ParamID id, double plain) { ctrl->setParamNormalized(id, ctrl->plainParamToNormalized(id, plain)); };
+        const int before = sh->clippedText;   // read before any longest value is painted
         P(1, -24.0); P(2, 24.0);
         P(1100 + 0, 2); P(1100 + 12, -100.0);    // COMP 100 %
         P(1200 + 0, 3); P(1200 + 13, 100.0);     // DECLIP 100 %
@@ -383,7 +384,6 @@ int main(int argc, char** argv) {
         P(1400 + 0, 1); P(1400 + 11, 18.0); P(1400 + 3, 5.0);
         P(1500 + 0, 3); P(1500 + 13, -100.0); P(1500 + 2, 24000.0); P(1100 + 2, 10.0);
         for (int i = 0; i < 3; ++i) clickAt(topBtn(4));   // range +-6 -> +-24 dB
-        const int before = sh->clippedText;
         pump(300);
         RedrawWindow(ed, nullptr, nullptr, RDW_INVALIDATE | RDW_UPDATENOW); pump(100);
         CHECK(saveBmp(ed, out + "/editor_extremes.bmp"), "longest values render (editor_extremes.bmp)");
