@@ -353,11 +353,16 @@ int main(int argc, char** argv) {
     clickAt((5 << 12) | 2);
     CHECK(modeOf(1300) == 2, "preset > steps to the next factory preset (Low-Mid Optical)");
     clickAt((5 << 12) | 0); clickAt((11 << 12) | 0); clickAt((11 << 12) | 4); SendMessageW(ed, WM_KEYDOWN, VK_ESCAPE, 0); pump(40);
-    // keyboard: Tab to Input, Up raises it
-    { const double i0 = ctrl->getParamNormalized(1);
-      SendMessageW(ed, WM_KEYDOWN, VK_TAB, 0); SendMessageW(ed, WM_KEYDOWN, VK_UP, 0); pump(40);
-      CHECK(ctrl->getParamNormalized(1) > i0, "Tab focuses Input, Up raises it (%.4f -> %.4f)", i0, ctrl->getParamNormalized(1));
-      SendMessageW(ed, WM_KEYDOWN, VK_DOWN, 0); pump(20); }
+    // keyboard: click Input (focus), Up raises it; Tab moves focus to Output, Up raises Output
+    { const double i0 = ctrl->getParamNormalized(1), o0 = ctrl->getParamNormalized(2);
+      clickAt((9 << 12) | 0);
+      SendMessageW(ed, WM_KEYDOWN, VK_UP, 0); pump(30);
+      CHECK(ctrl->getParamNormalized(1) > i0, "focused Input: Up raises it (%.4f -> %.4f)", i0, ctrl->getParamNormalized(1));
+      SendMessageW(ed, WM_KEYDOWN, VK_TAB, 0); SendMessageW(ed, WM_KEYDOWN, VK_UP, 0); pump(30);
+      CHECK(ctrl->getParamNormalized(2) > o0, "Tab moves focus to Output, Up raises it (%.4f -> %.4f)", o0, ctrl->getParamNormalized(2));
+      SendMessageW(ed, WM_KEYDOWN, VK_DOWN, 0); SendMessageW(ed, WM_KEYDOWN, VK_TAB, 0);
+      SendMessageW(ed, WM_KEYDOWN, VK_TAB, VK_SHIFT); pump(20);
+      clickAt((9 << 12) | 0); SendMessageW(ed, WM_KEYDOWN, VK_DOWN, 0); pump(20); }
     // high-Q registration case: band 4 bell at Q 5 with PUMP, band 3 COMP overlapping
     ctrl->setParamNormalized(1400 + 0, 1.0 / 3.0); ctrl->setParamNormalized(1400 + 3, 1.0);
     ctrl->setParamNormalized(1400 + 11, ctrl->plainParamToNormalized(1400 + 11, -9.0));
@@ -371,7 +376,7 @@ int main(int argc, char** argv) {
     const LONG wBefore = cc.right;
     clickAt(topBtn(5)); pump(150);
     GetClientRect(ed, &cc);
-    CHECK(cc.right == wBefore && std::labs(cc.bottom - std::lround(wBefore * 402.0 / 1260.0)) <= 1 && frame.resizes == r0 + 1, "SPECTRUM off: compact %ld x %ld", cc.right, cc.bottom);
+    CHECK(cc.right == wBefore && std::labs(cc.bottom - std::lround(wBefore * 402.0 / 1260.0)) <= 1 && frame.resizes == r0 + 1, "SPECTRUM off: compact %ld x %ld, one host resize (%d)", cc.right, cc.bottom, frame.resizes - r0);
     CHECK(saveBmp(ed, out + "/editor_compact.bmp"), "compact view renders");
     clickAt(topBtn(5)); pump(150);
     GetClientRect(ed, &cc);
@@ -380,11 +385,11 @@ int main(int argc, char** argv) {
     { int x, y; loc(6 << 12, x, y);
       const LONG w0 = cc.right;
       SendMessageW(ed, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(x, y));
-      for (int s = 1; s <= 8; ++s) SendMessageW(ed, WM_MOUSEMOVE, MK_LBUTTON, MAKELPARAM(x - 5 * s, y - 3 * s));
-      SendMessageW(ed, WM_LBUTTONUP, 0, MAKELPARAM(x - 40, y - 24)); pump(100);
+      for (int s = 1; s <= 8; ++s) SendMessageW(ed, WM_MOUSEMOVE, MK_LBUTTON, MAKELPARAM(x + 5 * s, y + 3 * s));
+      SendMessageW(ed, WM_LBUTTONUP, 0, MAKELPARAM(x + 40, y + 24)); pump(100);
       GetClientRect(ed, &cc);
       std::printf("INFO  grip drag: %ld -> %ld x %ld\n", w0, cc.right, cc.bottom);
-      CHECK(std::labs(cc.right - (w0 - 40)) <= 2 || cc.right == 1000, "corner grip resizes by the dragged amount");
+      CHECK(std::labs(cc.right - (w0 + 40)) <= 2, "corner grip resizes by the dragged amount (+40 px)");
       CHECK(std::labs(cc.bottom - std::lround(cc.right * 770.0 / 1260.0)) <= 1, "aspect kept while resizing"); }
     // content scale 1.5: same logical size, physical x1.5
     IPlugViewContentScaleSupport* scale = nullptr;

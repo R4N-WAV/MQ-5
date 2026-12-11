@@ -74,15 +74,17 @@ constexpr double kAmtX = 72, kAmtY = kHeaderH + 0.23 * (kHwH - kHeaderH);
 constexpr double kFrqX = 178, kFrqY = kHeaderH + 0.48 * (kHwH - kHeaderH);
 constexpr double kQX = 72, kQY = kHeaderH + 0.73 * (kHwH - kHeaderH);
 constexpr double kMinW = 1000, kMaxW = 2520;      // logical width limits (text never below ~16 px values)
-constexpr double kOvS = 300;                      // square settings panel
+constexpr double kOvS = 288;                      // square settings panel (D10)
 constexpr double kPi = 3.14159265358979323846;
 constexpr double kDragFull = 600.0;               // px of vertical travel for a full sweep at the default size
 constexpr double kDetentPx = 18.0, kDetentHyst = 2.5;
-constexpr double kLeverAngles[4] = {-75, -25, 25, 75};   // EQ PUMP COMP CLIP, degrees from straight up
+constexpr double kLeverAngles[4] = {-80, -28, 28, 80};   // EQ PUMP COMP CLIP, degrees from straight up
+constexpr double kLabelRX = 60, kLabelRY = 44;            // detent label ellipse
 constexpr UINT_PTR kTimerId = 1;
 constexpr UINT kMsgLocate = WM_APP + 7;           // test hook: centre of a control, (x | y << 16) in client px
 constexpr UINT kMsgStats = WM_APP + 8;            // test hook: pointer to FrameStats
 constexpr UINT kMsgCapSize = WM_APP + 9;          // deferred: fit a first-launch size to the monitor work area
+constexpr UINT kMsgFrame = WM_APP + 10;           // frame clock tick
 constexpr const wchar_t* kClassName = L"R4N_MQ5_EditorWindow_030";
 
 // ------------------------------------------------------------------ colours
@@ -252,8 +254,10 @@ private:
         std::vector<float> buf;
         LARGE_INTEGER fq, t0, t1; QueryPerformanceFrequency(&fq); QueryPerformanceCounter(&t0);
         double silentFor = 10.0;
+        HANDLE tmr = CreateWaitableTimerExW(nullptr, nullptr, 0x00000002 /*high resolution*/, TIMER_ALL_ACCESS);
         while (run_.load()) {
-            Sleep(15);
+            LARGE_INTEGER due; due.QuadPart = -100000;   // 10 ms
+            if (tmr && SetWaitableTimer(tmr, &due, 0, nullptr, nullptr, FALSE)) WaitForSingleObject(tmr, 50); else Sleep(10);
             QueryPerformanceCounter(&t1);
             const double dt = std::clamp(double(t1.QuadPart - t0.QuadPart) / double(fq.QuadPart), 0.001, 0.25);
             t0 = t1;
@@ -291,6 +295,7 @@ private:
             ++frame_.gen;
             (void)got;
         }
+        if (tmr) CloseHandle(tmr);
     }
     std::shared_ptr<LiveLink> link_;
     std::thread th_;
@@ -298,6 +303,54 @@ private:
     std::atomic<int> cols_{1024};
     std::mutex m_;
     SpecFrame frame_;
+};
+
+// ------------------------------------------------------------------ frame clock (S4): one tick per display refresh
+// A small thread waits for the compositor (DwmFlush, i.e. the next vblank) and posts one tick to the editor; without
+// composition it falls back to a high-resolution 60 Hz waitable timer. At most one tick is ever queued.
+class FrameClock {
+public:
+    void start(HWND target, UINT msg) {
+        stop();
+        target_ = target; msg_ = msg; run_.store(true); queued_.store(false);
+        th_ = std::thread([this] { loop(); });
+    }
+    void stop() { run_.store(false); if (th_.joinable()) th_.join(); }
+    void ack() { queued_.store(false); }
+    ~FrameClock() { stop(); }
+    std::atomic<int> usingDwm{-1};
+private:
+    void loop() {
+        HMODULE dwm = LoadLibraryW(L"dwmapi.dll");
+        using FlushFn = HRESULT(WINAPI*)();
+        auto flush = dwm ? reinterpret_cast<FlushFn>(reinterpret_cast<void*>(GetProcAddress(dwm, "DwmFlush"))) : nullptr;
+        HANDLE tmr = CreateWaitableTimerExW(nullptr, nullptr, 0x00000002 /*CREATE_WAITABLE_TIMER_HIGH_RESOLUTION*/, TIMER_ALL_ACCESS);
+        if (!tmr) tmr = CreateWaitableTimerW(nullptr, FALSE, nullptr);
+        LARGE_INTEGER fq, t0, t1; QueryPerformanceFrequency(&fq);
+        int fastFlushes = 0;
+        while (run_.load()) {
+            bool waited = false;
+            if (flush && fastFlushes < 8) {
+                QueryPerformanceCounter(&t0);
+                const HRESULT hr = flush();
+                QueryPerformanceCounter(&t1);
+                const double ms = double(t1.QuadPart - t0.QuadPart) * 1000.0 / double(fq.QuadPart);
+                if (SUCCEEDED(hr) && ms > 2.0) { waited = true; fastFlushes = 0; usingDwm.store(1); }
+                else ++fastFlushes;   // composition off or not pacing: use the timer
+            }
+            if (!waited) {
+                usingDwm.store(0);
+                LARGE_INTEGER due; due.QuadPart = -166667;   // 16.67 ms in 100 ns units
+                if (tmr && SetWaitableTimer(tmr, &due, 0, nullptr, nullptr, FALSE)) WaitForSingleObject(tmr, 100); else Sleep(16);
+            }
+            if (!queued_.exchange(true)) PostMessageW(target_, msg_, 0, 0);
+        }
+        if (tmr) CloseHandle(tmr);
+        if (dwm) FreeLibrary(dwm);
+    }
+    HWND target_ = nullptr; UINT msg_ = 0;
+    std::thread th_;
+    std::atomic<bool> run_{false}, queued_{false};
 };
 
 // ------------------------------------------------------------------ presets (non-RT, UI thread on demand)
@@ -352,18 +405,18 @@ struct FrameStats {
 
 // ------------------------------------------------------------------ editor
 enum class Hit { None, Dial, Lever, LeverLabel, Key, ShapePill, Button, PresetField, PresetPrev, PresetNext, Grip,
-                 OvClose, OvPower, OvDrop, OvMenu, OvKnob, OvPanel, PbGroup, PbItem, PbFav, PbSave, PbPanel };
+                 OvKeySpot, OvClose, OvPower, OvDrop, OvMenu, OvKnob, OvPanel, PbGroup, PbItem, PbFav, PbSave, PbPanel };
 enum class Btn { AutoGain, Bypass, AB, Copy, Range, Spectrum };
 struct Target { Hit kind = Hit::None; ParamID id = 0; int band = -1; int index = 0; int count = 0; Btn btn = Btn::AutoGain; };
 struct RectD { double x, y, w, h; bool in(double px, double py) const { return px >= x && px < x + w && py >= y && py < y + h; } };
 struct OvItem { Hit kind; ParamID id; RectD r; int count; std::wstring label; };
 
 constexpr struct { Btn b; double x, w; const wchar_t* label; } kTopBtns[] = {
-    {Btn::AutoGain, 380, 104, L"AUTO GAIN"}, {Btn::Bypass, 490, 86, L"BYPASS"}, {Btn::AB, 582, 52, L""},
-    {Btn::Copy, 640, 72, L"COPY"}, {Btn::Range, 1092, 70, L""}, {Btn::Spectrum, 1168, 80, L"SPECTRUM"}};
+    {Btn::AutoGain, 380, 108, L"AUTO GAIN"}, {Btn::Bypass, 494, 88, L"BYPASS"}, {Btn::AB, 588, 50, L""},
+    {Btn::Copy, 644, 72, L"COPY"}, {Btn::Range, 1060, 72, L""}, {Btn::Spectrum, 1138, 114, L"SPECTRUM"}};
 constexpr double kInKnobX = 130, kOutKnobX = 262, kIoD = 38;
-constexpr RectD kPresetR{720, 16, 270, 32};
-constexpr RectD kMeterR{1000, 14, 84, 36};
+constexpr RectD kPresetR{724, 16, 244, 32};
+constexpr RectD kMeterR{978, 14, 76, 36};
 
 class Editor final : public CPluginView, public IPlugViewContentScaleSupport {
 public:
@@ -391,13 +444,15 @@ public:
         relayout();
         if (controller_->live) { controller_->live->viewOn.store(true); worker_.start(controller_->live); liveLink_ = controller_->live; }
         worker_.setAnalyze(expanded());
-        SetTimer(hwnd_, kTimerId, 15, nullptr);
+        SetTimer(hwnd_, kTimerId, 250, nullptr);   // watchdog only; frames come from the frame clock
+        clock_.start(hwnd_, kMsgFrame);
         if (controller_->local.view.width <= 0) PostMessageW(hwnd_, kMsgCapSize, 0, 0);
         return CPluginView::attached(parent, type);
     }
     tresult PLUGIN_API removed() SMTG_OVERRIDE {
         if (hwnd_) {
             KillTimer(hwnd_, kTimerId);
+            clock_.stop();
             worker_.stop();
             if (controller_->live) controller_->live->viewOn.store(false);
             if (gesture_) endGesture();
@@ -649,43 +704,48 @@ private:
     bool creativeActive(int b) const { return mode(b) != 0 && phys(amountId(b)) != 0.0 && norm(bp(b, mq5::pid::BandBypass)) < 0.5; }
 
     // ---------------------------------------------------------------- settings panel (square, anchored to the key)
+    // D10: an upright square (288 at 100 %) whose lower edge overlaps its settings key, so the key's centre lies
+    // inside the panel and the same spot closes it again; clamped to the editor with an 8-unit inset.
+    RectD keyRect(int b) const { return {cellX(b) + kKeyX - kKeyS / 2, hwTop() + kKeyY - kKeyS / 2, kKeyS, kKeyS}; }
     std::vector<OvItem> overlayItems(RectD& panel) const {
         using namespace mq5::pid;
         std::vector<OvItem> v;
         const int b = overlay_;
-        const double kx = cellX(b) + kKeyX, ky = hwTop() + kKeyY;
-        double px = std::clamp(kx - kOvS / 2, 8.0, kW - 8 - kOvS);
-        double py = ky - kKeyS / 2 - 8 - kOvS;                                   // open upwards (over the display)
-        if (py < kTopH + 4) py = ky + kKeyS / 2 + 8;                           // compact view: open downwards
-        panel = {px, py, kOvS, kOvS};
-        v.push_back({Hit::OvPower, bp(b, BandBypass), {px + 12, py + 12, 32, 32}, 0, L"power"});
-        v.push_back({Hit::OvClose, 0, {px + kOvS - 44, py + 12, 32, 32}, 0, L"close"});
-        std::vector<std::pair<const wchar_t*, ParamID>> drops{{L"Channel", bp(b, Channel)}}, knobs;
-        if (mq5::bandHasShape(b)) { drops.push_back({L"Shape", bp(b, Shape)}); drops.push_back({L"Slope", bp(b, Slope)}); }
+        const RectD B = keyRect(b);
+        const double side = std::min({kOvS, kW - 16, designH() - 16});
+        const double px = std::clamp(B.x + B.w / 2 - side / 2, 8.0, kW - 8 - side);
+        const double py = std::clamp(B.y + B.h - side, 8.0, designH() - 8 - side);
+        panel = {px, py, side, side};
+        v.push_back({Hit::OvPower, bp(b, BandBypass), {px + 10, py + 8, 30, 30}, 0, L"power"});
+        v.push_back({Hit::OvClose, 0, {px + side - 40, py + 8, 30, 30}, 0, L"close"});
+        v.push_back({Hit::OvKeySpot, 0, B, 0, L"key"});
+        std::vector<std::pair<const wchar_t*, ParamID>> drops{{L"CHANNEL", bp(b, Channel)}}, knobs;
+        if (mq5::bandHasShape(b)) { drops.push_back({L"SHAPE", bp(b, Shape)}); drops.push_back({L"SLOPE", bp(b, Slope)}); }
         switch (mode(b)) {
-        case 1: drops.push_back({L"Rate", bp(b, Rate)}); drops.push_back({L"Timing", bp(b, Timing)});
-                knobs = {{L"Attack", bp(b, Attack)}, {L"Release", bp(b, Release)}, {L"Offset", bp(b, Offset)}}; break;
-        case 2: knobs = {{L"Makeup", bp(b, Makeup)}}; break;
-        case 3: knobs = {{L"Softness", bp(b, Softness)}, {L"Containment", bp(b, Containment)}}; break;
+        case 1: drops.push_back({L"RATE", bp(b, Rate)}); drops.push_back({L"TIMING", bp(b, Timing)});
+                knobs = {{L"ATTACK", bp(b, Attack)}, {L"RELEASE", bp(b, Release)}, {L"OFFSET", bp(b, Offset)}}; break;
+        case 2: knobs = {{L"MAKEUP", bp(b, Makeup)}}; break;
+        case 3: knobs = {{L"SOFTNESS", bp(b, Softness)}, {L"CONTAIN", bp(b, Containment)}}; break;
         default: break;
         }
-        double y = py + 54;
-        for (auto& d : drops) {
-            const auto* p = info(d.second);
-            v.push_back({Hit::OvDrop, d.second, {px + 118, y, kOvS - 130, 28}, p ? int(p->a) : 0, d.first});
-            y += 32;
-        }
+        double y = py + 44;
         if (!knobs.empty()) {
-            const double cw = (kOvS - 24) / 3.0;
+            const double cw = (side - 24) / 3.0;
             double x = px + 12 + (3 - double(knobs.size())) * cw / 2;
-            const double ky0 = std::max(y + 4, py + kOvS - 100);
-            for (auto& kn : knobs) { v.push_back({Hit::OvKnob, kn.second, {x, ky0, cw, 92}, 0, kn.first}); x += cw; }
+            for (auto& kn : knobs) { v.push_back({Hit::OvKnob, kn.second, {x, y, cw, 84}, 0, kn.first}); x += cw; }
+            y += 88;
+        }
+        const double fw = (side - 36) / 2;
+        for (size_t i = 0; i < drops.size(); ++i) {   // two columns: label above each field
+            const auto* p = info(drops[i].second);
+            const double fx0 = px + 12 + double(i % 2) * (fw + 12), fy0 = y + 18 + 44.0 * double(i / 2);
+            v.push_back({Hit::OvDrop, drops[i].second, {fx0, fy0, fw, 26}, p ? int(p->a) : 0, drops[i].first});
         }
         for (const auto& it : std::vector<OvItem>(v))   // open dropdown: rows below its field (above when no room)
             if (it.kind == Hit::OvDrop && it.id == menuId_) {
                 const double rowH = 28, mh = rowH * it.count;
                 const double my = it.r.y + it.r.h + mh + 4 <= designH() - 4 ? it.r.y + it.r.h + 2 : it.r.y - mh - 2;
-                for (int i = 0; i < it.count; ++i) v.push_back({Hit::OvMenu, it.id, {it.r.x, my + rowH * i, it.r.w, rowH}, i, L""});
+                for (int i = 0; i < it.count; ++i) v.push_back({Hit::OvMenu, it.id, {it.r.x, my + rowH * i, std::max(it.r.w, 140.0), rowH}, i, L""});
             }
         return v;
     }
@@ -841,7 +901,7 @@ private:
             if (sqr(lx - d.cx) + sqr(ly - d.cy) <= sqr(kKnobD / 2 + 8)) { t.kind = Hit::Dial; t.id = d.id; t.band = b; return t; }
         for (int m = 0; m < 4; ++m) {
             const double a = kLeverAngles[m] * kPi / 180.0;
-            const double tx = kLeverX + 50 * std::sin(a), ty = kLeverY - 42 * std::cos(a) - 4;
+            const double tx = kLeverX + kLabelRX * std::sin(a), ty = kLeverY - kLabelRY * std::cos(a) - 4;
             if (std::fabs(lx - tx) < 22 && std::fabs(ly - ty) < 9) { t.kind = Hit::LeverLabel; t.band = b; t.index = m; t.id = bp(b, Mode); return t; }
         }
         if (sqr(lx - kLeverX) + sqr(ly - kLeverY) <= sqr(26)) { t.kind = Hit::Lever; t.band = b; t.id = bp(b, Mode); return t; }
@@ -857,7 +917,7 @@ private:
         switch (kind) {
         case 1: { const double cx[3] = {kAmtX, kFrqX, kQX}, cy[3] = {kAmtY, kFrqY, kQY}; x = cellX(b) + cx[i % 3]; y = ht + cy[i % 3]; break; }
         case 2: if (i == 15) { x = cellX(b) + kLeverX; y = ht + kLeverY; }
-                else { const double a = kLeverAngles[i & 3] * kPi / 180.0; x = cellX(b) + kLeverX + 50 * std::sin(a); y = ht + kLeverY - 42 * std::cos(a) - 4; }
+                else { const double a = kLeverAngles[i & 3] * kPi / 180.0; x = cellX(b) + kLeverX + kLabelRX * std::sin(a); y = ht + kLeverY - kLabelRY * std::cos(a) - 4; }
                 break;
         case 3: x = cellX(b) + kKeyX; y = ht + kKeyY; break;
         case 4: { const auto& bt = kTopBtns[std::clamp(i, 0, 5)]; x = bt.x + bt.w / 2; y = 32; break; }
@@ -914,7 +974,7 @@ private:
         case Hit::ShapePill: setOnce(t.id, norm(t.id) >= 0.5 ? 0.0 : 1.0); return;
         case Hit::OvPower: setOnce(t.id, norm(t.id) >= 0.5 ? 0.0 : 1.0); return;
         case Hit::Key: if (overlay_ < 0) ovAnim_ = 0; overlay_ = overlay_ == t.band ? -1 : t.band; menuId_ = 0; browserOpen_ = false; pending_ = true; staticDirty_ = true; return;
-        case Hit::OvClose: closeOverlay(); return;
+        case Hit::OvClose: case Hit::OvKeySpot: closeOverlay(); return;
         case Hit::OvDrop: menuId_ = menuId_ == t.id ? 0 : t.id; pending_ = true; return;
         case Hit::OvMenu: { const auto* p = info(t.id); const int c = p ? int(p->a) : 1; setOnce(t.id, c > 1 ? double(t.index) / (c - 1) : 0.0); menuId_ = 0; pending_ = true; return; }
         case Hit::OvPanel: menuId_ = 0; pending_ = true; return;
@@ -1020,6 +1080,7 @@ private:
         case Btn::Range: view().rangeIdx = (std::clamp(view().rangeIdx, 0, 4) + 1) % 5; dispStaticDirty_ = true; curveDirty_ = true; break;
         case Btn::Spectrum:
             L.view.spectrumVisible = !L.view.spectrumVisible; overlay_ = -1; browserOpen_ = false;
+            polledView_ = L.view;
             worker_.setAnalyze(expanded());
             requestSize(logicalW_);
             break;
@@ -1227,7 +1288,7 @@ private:
             g.DrawRectangle(&hl, std::floor(X(d.x)) + 0.5f, std::floor(Y(d.y)) + 0.5f, std::round(float(d.w * k_)) - 1.0f, std::round(float(d.h * k_)) - 1.0f);
         }
         // identity
-        textAt(g, L"MQ-5", {X(16), Y(10), float(66 * k_), float(30 * k_)}, fBig_.get(), kWhite, G::StringAlignmentNear);
+        textAt(g, L"MQ-5", {X(16), Y(8), float(96 * k_), float(32 * k_)}, fBig_.get(), kWhite, G::StringAlignmentNear);
         textAt(g, L"R4N", {X(17), Y(38), float(60 * k_), float(16 * k_)}, fSmall_.get(), kInkDim, G::StringAlignmentNear);
         staticDirty_ = false;
         topDirty_ = true; bandDirty_.fill(true);
@@ -1346,7 +1407,7 @@ private:
             if (isFocused(t)) focusRing(g, {r.X - 3, r.Y - 3, r.Width + 6, r.Height + 6});
         }
         textAt(g, L"IN", {X(kMeterR.x - 2), Y(kMeterR.y - 12), float(30 * k_), float(12 * k_)}, fSmall_.get(), kInkDim, G::StringAlignmentNear);
-        textAt(g, L"OUT", {X(kMeterR.x + 42), Y(kMeterR.y - 12), float(40 * k_), float(12 * k_)}, fSmall_.get(), kInkDim, G::StringAlignmentNear);
+        textAt(g, L"OUT", {X(kMeterR.x + 40), Y(kMeterR.y - 12), float(40 * k_), float(12 * k_)}, fSmall_.get(), kInkDim, G::StringAlignmentNear);
         topDirty_ = false;
         ++stats_.layerRedraws;
     }
@@ -1367,7 +1428,7 @@ private:
         drawLever(g, x0 + kLeverX, y0 + kLeverY, m, m == 0 ? kNeutral : ac, isHover(Hit::Lever, b), byp);
         for (int i = 0; i < 4; ++i) {
             const double a = kLeverAngles[i] * kPi / 180.0;
-            const double tx = x0 + kLeverX + 50 * std::sin(a), ty = y0 + kLeverY - 42 * std::cos(a) - 4;
+            const double tx = x0 + kLeverX + kLabelRX * std::sin(a), ty = y0 + kLeverY - kLabelRY * std::cos(a) - 4;
             const bool sel = i == m;
             G::Color col = sel ? (i == 0 ? kWhite : ac) : (isHover(Hit::LeverLabel, b) && hover_.index == i ? kInk : kInkDim);
             if (byp) col = sel ? kInkDim : kInkFaint;
@@ -1459,14 +1520,14 @@ private:
                 textAt(g, minusSign(t), {X(p.x + p.w + 6), Y(dy(db) - 9), float(42 * k_), float(18 * k_)}, fAxis_.get(), kInkDim, G::StringAlignmentNear);
             }
         }
-        textAt(g, L"dB", {X(p.x + p.w + 6), Y(p.y + p.h + 5), float(40 * k_), float(18 * k_)}, fAxis_.get(), kInkFaint, G::StringAlignmentNear);
+        textAt(g, L"dB", {X(p.x + p.w + 6), Y(d.y + 1), float(40 * k_), float(14 * k_)}, fSmall_.get(), kInkFaint, G::StringAlignmentNear);
         // spectrum level axis (left), its own scale: 0 .. -84 dBFS with a 4.5 dB/oct tilt about 1 kHz
         for (int j = 0; j <= 4; ++j) {
             const double lv = -21.0 * j;
-            wchar_t t[16]; swprintf(t, 16, L"%g", lv);
-            textAt(g, minusSign(t), {X(d.x + 2), Y(p.y + p.h * (j / 4.0) - 9), float(40 * k_), float(18 * k_)}, fAxis_.get(), kInkFaint, G::StringAlignmentFar);
+            wchar_t t[16]; swprintf(t, 16, j == 0 ? L"0" : L"%g", lv);
+            textAt(g, minusSign(t), {X(d.x + 2), Y(p.y + p.h * (j / 4.0) - 9), float(40 * k_), float(18 * k_)}, fAxis_.get(), kInkDim, G::StringAlignmentFar);
         }
-        textAt(g, L"dBFS", {X(d.x + 2), Y(p.y + p.h + 5), float(40 * k_), float(18 * k_)}, fAxis_.get(), kInkFaint, G::StringAlignmentFar);
+        textAt(g, L"dBFS", {X(d.x + 2), Y(d.y + 1), float(40 * k_), float(14 * k_)}, fSmall_.get(), kInkFaint, G::StringAlignmentFar);
         dispStaticDirty_ = false;
     }
     // EQ response (exact, from the coefficient law actually loaded) plus the frozen live gain of PUMP/COMP/EXPAND.
@@ -1552,10 +1613,13 @@ private:
             auto sy = [&](double db, double f) { const double t = db + 4.5 * std::log2(f / 1000.0); return Y(p.y + p.h * std::clamp(-t / 84.0, 0.0, 1.03)); };
             auto draw = [&](const std::vector<float>& s, int fillA, int lineA) {
                 pts_.clear();
-                for (size_t i = 0; i < s.size(); ++i) {
-                    const double f = spec_.freq[i];
-                    if (f < 18 || f > 22000) continue;
-                    pts_.push_back({X(fx(f)), sy(s[i], f)});
+                for (size_t i = 0; i < s.size();) {   // sparse low bins repeat over columns: one point per run, linear between
+                    size_t j = i + 1;
+                    while (j < s.size() && s[j] == s[i]) ++j;
+                    const size_t m = (i + j - 1) / 2;
+                    const double f = spec_.freq[m];
+                    if (f >= 18 && f <= 22000) pts_.push_back({X(fx(f)), sy(s[m], f)});
+                    i = j;
                 }
                 if (pts_.size() < 2) return;
                 poly_ = pts_;
@@ -1569,7 +1633,7 @@ private:
         // the response: ONE path, coloured per pixel by frequency through a horizontal gradient brush
         if (!traces_.f.empty()) {
             pts_.clear();
-            const double top = range() * 1.6;
+            const double top = range() * 1.03;   // beyond the selected range the stroke rides the edge (marked below)
             for (size_t i = 0; i < traces_.f.size(); ++i) {
                 const double f = traces_.f[i];
                 if (f < 19 || f > 21000) continue;
@@ -1593,7 +1657,24 @@ private:
             }
         }
         g.ResetClip();
-        // off-scale indication for curves beyond the selected range
+        // off-scale indication: where the actual response leaves the selected range, mark its extreme value
+        if (!curveDb_.empty()) {
+            size_t lo = 0, hi = 0;
+            for (size_t i = 0; i < curveDb_.size(); ++i) {
+                if (traces_.f[i] < 20 || traces_.f[i] > 20000) continue;
+                if (curveDb_[i] < curveDb_[lo]) lo = i;
+                if (curveDb_[i] > curveDb_[hi]) hi = i;
+            }
+            const double R = range();
+            for (int k2 = 0; k2 < 2; ++k2) {
+                const size_t i = k2 == 0 ? lo : hi;
+                const double v = curveDb_[i];
+                if ((k2 == 0 && v >= -R * 1.03) || (k2 == 1 && v <= R * 1.03)) continue;
+                wchar_t t[32]; swprintf(t, 32, k2 == 0 ? L"\u25BC %.1f dB" : L"\u25B2 %+.1f dB", v);
+                const double xx = fx(traces_.f[i]);
+                textAt(g, minusSign(t), {X(xx - 60), Y(k2 == 0 ? p.y + p.h - 22 : p.y + 4), float(120 * k_), float(18 * k_)}, fSmall_.get(), kWhite);
+            }
+        }
         ++stats_.displayFrames;
     }
     bool splitLR() const { for (size_t i = 0; i < traces_.dbL.size(); ++i) if (std::fabs(traces_.dbL[i] - traces_.dbR[i]) > 1e-3) return true; return false; }
@@ -1601,7 +1682,7 @@ private:
         const RectD r = kMeterR;
         G::SolidBrush bgb(G::Color(255, 8, 8, 9));
         for (int i = 0; i < 4; ++i) {
-            const double x = r.x + (i < 2 ? 0 : 44) + (i % 2) * 18;
+            const double x = r.x + (i < 2 ? 0 : 42) + (i % 2) * 17;
             const RectD bar{x, r.y + 2, 12, r.h - 2};
             g.FillRectangle(&bgb, RF(bar));
             const double db = 20 * std::log10(std::max(1e-6, meter_[size_t(i)]));
@@ -1633,8 +1714,8 @@ private:
         if (mode(b) == 2 && phys(amountId(b)) > 0) title = L"EXPAND";
         if (mode(b) == 3 && phys(amountId(b)) > 0) title = L"DECLIP";
         title += L"  •  " + paramText(bp(b, mq5::pid::Freq));
-        textAt(g, title, {r.X + float(54 * k_), r.Y + float(12 * k_), r.Width - float(108 * k_), float(32 * k_)}, fMenuB_.get(), withA(ac, A));
-        { G::Pen u(withA(ac, int(A * 0.8)), std::max(1.0f, float(2 * k_))); g.DrawLine(&u, r.X + float(54 * k_), r.Y + float(46 * k_), r.X + r.Width - float(54 * k_), r.Y + float(46 * k_)); }
+        textAt(g, title, {r.X + float(46 * k_), r.Y + float(8 * k_), r.Width - float(92 * k_), float(30 * k_)}, fMenuB_.get(), withA(ac, A));
+        { G::Pen u(withA(ac, int(A * 0.8)), std::max(1.0f, float(2 * k_))); g.DrawLine(&u, r.X + float(46 * k_), r.Y + float(40 * k_), r.X + r.Width - float(46 * k_), r.Y + float(40 * k_)); }
         const OvItem* menuField = nullptr;
         for (const auto& it : items) {
             const G::RectF ir = RF(it.r);
@@ -1656,8 +1737,15 @@ private:
                 g.DrawLine(&xp, cx - x, cy - x, cx + x, cy + x); g.DrawLine(&xp, cx - x, cy + x, cx + x, cy - x);
                 break;
             }
+            case Hit::OvKeySpot: {   // the key, seen through the panel: the same spot closes it
+                G::GraphicsPath kp; roundRect(kp, ir, float(3.5 * k_));
+                G::Pen kpen(hov ? G::Color(A, 240, 242, 246) : G::Color(A, 150, 152, 158), std::max(1.0f, float(1.2 * k_))); g.DrawPath(&kpen, &kp);
+                const float cx = ir.X + ir.Width / 2, cy = ir.Y + ir.Height / 2, x = float(5 * k_);
+                g.DrawLine(&kpen, cx - x, cy - x, cx + x, cy + x); g.DrawLine(&kpen, cx - x, cy + x, cx + x, cy - x);
+                break;
+            }
             case Hit::OvDrop: {
-                textAt(g, it.label, {RF(pr).X + float(14 * k_), ir.Y, float(100 * k_), ir.Height}, fMenu_.get(), G::Color(A, 160, 162, 168), G::StringAlignmentNear);
+                textAt(g, it.label, {ir.X + float(2 * k_), ir.Y - float(17 * k_), ir.Width, float(16 * k_)}, fSmall_.get(), G::Color(A, 160, 162, 168), G::StringAlignmentNear);
                 const bool open = menuId_ == it.id;
                 G::GraphicsPath fp; roundRect(fp, ir, float(5 * k_));
                 G::SolidBrush fb(hov || open ? G::Color(A, 48, 49, 53) : G::Color(A, 34, 35, 38)); g.FillPath(&fb, &fp);
@@ -1670,7 +1758,7 @@ private:
                 break;
             }
             case Hit::OvKnob: {
-                const float cx = ir.X + ir.Width / 2, cy = ir.Y + float(42 * k_), rad = float(19 * k_);
+                const float cx = ir.X + ir.Width / 2, cy = ir.Y + float(38 * k_), rad = float(18 * k_);
                 textAt(g, it.label, {ir.X, ir.Y, ir.Width, float(18 * k_)}, fSmall_.get(), G::Color(A, 160, 162, 168));
                 const double v = norm(it.id);
                 const bool bip = it.id % 100 == mq5::pid::Offset;
@@ -1684,7 +1772,7 @@ private:
                 const double ang = (135.0 + 270.0 * v) * kPi / 180.0;
                 G::Pen ptr(G::Color(A, 240, 242, 246), float(2 * k_)); ptr.SetStartCap(G::LineCapRound); ptr.SetEndCap(G::LineCapRound);
                 g.DrawLine(&ptr, cx + float(std::cos(ang)) * cr * 0.25f, cy + float(std::sin(ang)) * cr * 0.25f, cx + float(std::cos(ang)) * cr * 0.95f, cy + float(std::sin(ang)) * cr * 0.95f);
-                textAt(g, paramText(it.id), {ir.X, ir.Y + float(66 * k_), ir.Width, float(22 * k_)}, fMenuB_.get(), G::Color(A, 240, 242, 246));
+                textAt(g, paramText(it.id), {ir.X, ir.Y + float(60 * k_), ir.Width, float(22 * k_)}, fMenuB_.get(), G::Color(A, 240, 242, 246));
                 break;
             }
             default: break;
@@ -1796,7 +1884,7 @@ private:
         stats_.intervalMs[i] = lastPaint_.QuadPart ? double(t0.QuadPart - lastPaint_.QuadPart) * 1000.0 / double(fq.QuadPart) : 0.0;
         lastPaint_ = t0; ++stats_.count;
     }
-    void onTimer() {
+    void onTimer(bool frameTick) {
         // host-side changes (automation, presets loaded by the host, undo): redraw only what changed
         const auto s = snapshot();
         if (s != polled_) {
@@ -1806,6 +1894,7 @@ private:
         }
         const auto& L = controller_->local;
         if (L.view.spectrumVisible != polledView_.spectrumVisible) { polledView_ = L.view; worker_.setAnalyze(expanded()); requestSize(logicalW_); return; }
+        (void)frameTick;
         if (L.view.rangeIdx != polledView_.rangeIdx || L.activeBank != polledBank_ || L.bank[size_t(L.activeBank)].rev != polledRev_) {
             polledView_ = L.view; polledBank_ = L.activeBank; polledRev_ = L.bank[size_t(L.activeBank)].rev;
             dispStaticDirty_ = curveDirty_ = topDirty_ = true; pending_ = true;
@@ -1831,7 +1920,11 @@ private:
                 if (t != modDb_[size_t(b)]) { modDb_[size_t(b)] = t; curveDirty_ = true; live = true; }
             }
         }
-        if (pending_ || live) { pending_ = false; InvalidateRect(hwnd_, nullptr, FALSE); }
+        if (pending_ || live) {   // paint now, at the tick: a flood of mouse messages cannot starve WM_PAINT
+            pending_ = false;
+            if (frameTick) RedrawWindow(hwnd_, nullptr, nullptr, RDW_INVALIDATE | RDW_UPDATENOW);
+            else InvalidateRect(hwnd_, nullptr, FALSE);
+        }
     }
 
     // ---------------------------------------------------------------- window class
@@ -1861,7 +1954,8 @@ private:
         switch (msg) {
         case WM_ERASEBKGND: return 1;
         case WM_PAINT: self->onPaint(); return 0;
-        case WM_TIMER: if (wp == kTimerId) self->onTimer(); return 0;
+        case WM_TIMER: if (wp == kTimerId) self->onTimer(false); return 0;
+        case kMsgFrame: self->clock_.ack(); self->onTimer(true); return 0;
         case WM_SIZE: self->relayout(); return 0;
         case WM_LBUTTONDOWN: self->onDown(GET_X_LPARAM(lp), GET_Y_LPARAM(lp), wp, false); return 0;
         case WM_LBUTTONDBLCLK: self->onDown(GET_X_LPARAM(lp), GET_Y_LPARAM(lp), wp, true); return 0;
@@ -1918,6 +2012,7 @@ private:
     bool staticDirty_ = true, topDirty_ = true, dispStaticDirty_ = true, curveDirty_ = true, pending_ = true;
     std::array<bool, 5> bandDirty_{true, true, true, true, true};
     SpectrumWorker worker_;
+    FrameClock clock_;
     SpecFrame spec_, specTmp_;
     std::array<double, 4> meter_{};
     std::array<double, 5> modDb_{};
