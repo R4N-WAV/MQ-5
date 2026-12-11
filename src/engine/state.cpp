@@ -8,7 +8,7 @@
 
 namespace mq5 {
 namespace {
-enum Tag : uint16_t { TBankA = 1, TBankB = 2, TActive = 3, TView = 4, TPresetMeta = 16, TPresetSound = 17 };
+enum Tag : uint16_t { TBankA = 1, TBankB = 2, TActive = 3, TView = 4, TSoundRev = 5, TViewSize = 6, TPresetMeta = 16, TPresetSound = 17, TPresetRev = 18 };
 constexpr uint16_t kOptional = 1;
 constexpr uint32_t kSchema = 1;
 constexpr uint32_t kMaxPayload = 1u << 20;
@@ -99,7 +99,12 @@ std::vector<uint8_t> serializeState(const PluginState& s, bool includeView) {
     writeSound(w, TBankA, s.bank[0]);
     writeSound(w, TBankB, s.bank[1]);
     { const size_t at = w.beginRecord(TActive, 0); w.u8(uint8_t(s.activeBank)); w.endRecord(at); }
-    if (includeView) { const size_t at = w.beginRecord(TView, kOptional); w.u8(s.view.spectrumVisible ? 1 : 0); w.u8(uint8_t(s.view.rangeIdx)); w.f64(s.view.scale); w.endRecord(at); }
+    // optional: beta.2 readers skip it; its absence identifies a pre-0.3.0 state (legacy laws)
+    { const size_t at = w.beginRecord(TSoundRev, kOptional); w.u8(uint8_t(s.bank[0].rev)); w.u8(uint8_t(s.bank[1].rev)); w.endRecord(at); }
+    if (includeView) {
+        { const size_t at = w.beginRecord(TView, kOptional); w.u8(s.view.spectrumVisible ? 1 : 0); w.u8(uint8_t(s.view.rangeIdx)); w.f64(s.view.scale); w.endRecord(at); }
+        if (s.view.width > 0 && s.view.height > 0) { const size_t at = w.beginRecord(TViewSize, kOptional); w.u32(uint32_t(s.view.width)); w.u32(uint32_t(s.view.height)); w.endRecord(at); }
+    }
     return frame(w.b);
 }
 
@@ -107,7 +112,7 @@ bool deserializeState(const uint8_t* data, size_t size, PluginState& out, std::s
     const uint8_t* pl; uint32_t len;
     if (!unframe(data, size, pl, len, error)) return false;
     PluginState s = defaultState();
-    bool haveA = false, haveB = false, haveActive = false, haveView = false;
+    bool haveA = false, haveB = false, haveActive = false, haveView = false, haveRev = false, haveSize = false;
     Reader r{pl, len};
     while (r.i < len) {
         const uint16_t tag = r.u16(), flags = r.u16(); const uint32_t rl = r.u32();
@@ -133,6 +138,20 @@ bool deserializeState(const uint8_t* data, size_t size, PluginState& out, std::s
             s.view.rangeIdx = ri; s.view.scale = sc; haveView = true;
             r.i = end; break;
         }
+        case TSoundRev: {
+            if (haveRev || rl < 2) { if (error) *error = "bad sound revision record"; return false; }
+            const int a = r.u8(), b = r.u8();
+            // a newer, unknown law falls back to the newest one this build implements
+            s.bank[0].rev = std::min(a, kSoundRevisionCurrent); s.bank[1].rev = std::min(b, kSoundRevisionCurrent);
+            haveRev = true; r.i = end; break;
+        }
+        case TViewSize: {
+            if (haveSize || rl < 8) { if (error) *error = "bad view size record"; return false; }
+            const int w = int(r.u32()), h = int(r.u32());
+            if (w >= 200 && w <= 16384 && h >= 150 && h <= 16384) { s.view.width = w; s.view.height = h; }
+            else if (mig) mig->push_back("ignored implausible saved editor size");
+            haveSize = true; r.i = end; break;
+        }
         default:
             if (!(flags & kOptional)) { if (error) *error = "unknown required record " + std::to_string(tag); return false; }
             if (mig) mig->push_back("skipped optional record " + std::to_string(tag));
@@ -141,6 +160,10 @@ bool deserializeState(const uint8_t* data, size_t size, PluginState& out, std::s
         if (!r.ok || r.i != end) { if (error) *error = "record length mismatch"; return false; }
     }
     if (!haveA) { if (error) *error = "missing bank A"; return false; }
+    if (!haveRev) {   // saved before 0.3.0: keep the beta.2 EQ and CLIP laws so existing mixes do not change
+        s.bank[0].rev = s.bank[1].rev = 0;
+        if (mig) mig->push_back("no sound revision: legacy (beta.2) EQ/CLIP laws");
+    }
     if (!haveB) { s.bank[1] = s.bank[0]; if (mig) mig->push_back("bank B missing: copied from A"); }
     if (!haveView && mig) mig->push_back("view missing: defaults (spectrum visible, +-6 dB)");
     out = s;  // publish complete snapshot only after full validation
@@ -151,12 +174,13 @@ std::vector<uint8_t> serializePreset(const Preset& p) {
     Writer w;
     { const size_t at = w.beginRecord(TPresetMeta, 0); w.str(p.uuid); w.str(p.name); w.u8(p.factory ? 1 : 0); w.u8(p.approved ? 1 : 0); w.endRecord(at); }
     writeSound(w, TPresetSound, p.sound);
+    { const size_t at = w.beginRecord(TPresetRev, kOptional); w.u8(uint8_t(p.sound.rev)); w.endRecord(at); }
     return frame(w.b);
 }
 bool deserializePreset(const uint8_t* data, size_t size, Preset& out, std::string* error) {
     const uint8_t* pl; uint32_t len;
     if (!unframe(data, size, pl, len, error)) return false;
-    Preset p; bool meta = false, snd = false;
+    Preset p; bool meta = false, snd = false, rev = false; int revValue = 0;
     Reader r{pl, len};
     while (r.i < len) {
         const uint16_t tag = r.u16(), flags = r.u16(); const uint32_t rl = r.u32();
@@ -167,6 +191,8 @@ bool deserializePreset(const uint8_t* data, size_t size, Preset& out, std::strin
         } else if (tag == TPresetSound && !snd) {
             if (!readSound(r, rl, p.sound, error, nullptr)) return false;
             snd = true;
+        } else if (tag == TPresetRev && !rev && rl >= 1) {
+            revValue = std::min<int>(r.u8(), kSoundRevisionCurrent); rev = true; r.i = end;
         } else if (tag == TView) {
             r.i = end;  // presets never carry view state; ignore if present
         } else if (flags & kOptional) {
@@ -175,6 +201,7 @@ bool deserializePreset(const uint8_t* data, size_t size, Preset& out, std::strin
         if (!r.ok || r.i != end) { if (error) *error = "record length mismatch"; return false; }
     }
     if (!meta || !snd) { if (error) *error = "incomplete preset"; return false; }
+    p.sound.rev = rev ? revValue : 0;   // user presets saved before 0.3.0 recall the legacy laws
     out = p;
     return true;
 }
@@ -226,6 +253,9 @@ std::vector<Preset> factoryPresets() {
     };
     // Stable UUIDs for factory entries (generated once). Listening candidates per D10.2.
     return {
+        // S6: immutable Init (always first): five conventional EQ bands at zero, edge shelves, Stereo route,
+        // default F/Q/slopes, neutral trims, Auto Gain off, not bypassed. Current sound revision.
+        make("6f0b8f2e-6a11-4c5e-9d0b-1a5e2a7f0000", "Init", {}),
         make("6f0b8f2e-6a11-4c5e-9d0b-1a5e2a7f0001", "Air Lift (B5 EQ +1.5 dB @12 kHz)", {{5, pid::EqGain, 1.5}}),
         make("6f0b8f2e-6a11-4c5e-9d0b-1a5e2a7f0002", "Low-Mid Optical (B3 COMP -25% @400 Hz)", {{3, pid::Mode, 2}, {3, pid::CompExpand, -25}}),
         make("6f0b8f2e-6a11-4c5e-9d0b-1a5e2a7f0003", "Bass Clip (B1 CLIP -18% @90 Hz, soft 80%)",

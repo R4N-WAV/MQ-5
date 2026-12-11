@@ -83,6 +83,10 @@ public:
     /// Transient audition (never saved or automated). band 0..4, kind None clears.
     void setAudition(int band, AuditionKind kind) noexcept { audReqBand_ = band; audReqKind_ = kind; }
     void markDiscontinuity() noexcept;
+    /// Sound revision of the loaded sound (not a parameter): 0 = legacy beta.2 EQ/CLIP laws for recalled old
+    /// sessions and presets, dsp::kSoundRevCurrent for new instances and Init. Call between blocks.
+    void setSoundRevision(int rev) noexcept;
+    int soundRevision() const noexcept { return soundRev_; }
 
     const Meters& meters() const noexcept { return meters_; }
     /// View activity (audio thread, after process): band b's clip correction energy and declip peak since the last call.
@@ -157,6 +161,9 @@ private:
         // coefficient caches (R)
         double keyF{-1}, keyQ{-1}, keyEq{1e300};
         dsp::CreativeCoef crea{}; dsp::BellCoef bell{}; dsp::ShelfCoef shelf{}; double onePoleU{}, detU{};
+        dsp::MatchedCoef meq{};      // rev >= 1 conventional bell/shelf descriptor (slope-matched, D3.3)
+        double clipEnv{};            // rev >= 1 CLIP level-relative scale: smoothed tap power (S2.2)
+        double clipEnvAlpha{};
         double alphaE{};
         // F-rate caches
         double keyFF{-1}, keyQF{-1}; dsp::CreativeCoef creaF{}; double onePoleUF{};
@@ -195,6 +202,7 @@ private:
 
     // ---------------------------------------------------------------- state
     bool prepared_{false};
+    int soundRev_{dsp::kSoundRevCurrent};
     double F_{48000}, R_{96000};
     int channels_{2}, maxBlock_{4096};
     int M_{}, H_{}, L0_{}, D_{}, upDelayHost_{};
@@ -244,6 +252,7 @@ private:
     double bypassTarget_{0.0};
     dsp::OpticalCell::Alphas opticA_{};
     double lastQuarters_{0.0}, lastBpm_{120.0}; bool everValid_{false}, haveLast_{false};
+    double lastBlockHostQ_{0.0}; bool haveBlockHost_{false}, blockHost_{false};
     double runW_{0.0};
     // clip overlap weights
     std::array<double, kBands> clipA_{}, declipA_{};

@@ -18,6 +18,7 @@ struct TransportPlan {
     double startQuarters{0.0};
     // optional jumps: at host sample `at`, position becomes `toQuarters`
     std::vector<std::pair<long long, double>> jumps;
+    bool frozen{false};   // host reports a constant position (stopped transport in a DAW)
 };
 
 inline mq5::Transport transportAt(const TransportPlan& tp, long long start, double F) {
@@ -25,7 +26,7 @@ inline mq5::Transport transportAt(const TransportPlan& tp, long long start, doub
     t.playing = tp.playing; t.tempoValid = tp.provideTempo; t.bpm = tp.bpm; t.positionValid = tp.providePosition;
     double q = tp.startQuarters + double(start) * tp.bpm / (60.0 * F);
     for (auto& j : tp.jumps) if (start >= j.first) q = j.second + double(start - j.first) * tp.bpm / (60.0 * F);
-    t.quarters = q;
+    t.quarters = tp.frozen ? tp.startQuarters : q;
     return t;
 }
 

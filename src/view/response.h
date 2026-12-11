@@ -10,6 +10,7 @@ namespace mq5::view {
 using cd = std::complex<double>;
 struct Mat2 { cd a{1}, b{0}, c{0}, d{1}; };  // [[a b][c d]] acting on (L,R)
 struct Traces { std::vector<double> f, dbL, dbR, dbM, dbS; bool crossfeed{false}; };
-/// norm: normalized values indexed like paramTable(); rate: host rate F (processing at 2F).
-Traces eqResponse(const std::array<double, kParamCount>& norm, double rate, int points);
+/// norm: normalized values indexed like paramTable(); rate: host rate F (processing at 2F); rev: sound revision
+/// (the display draws the response of the law actually loaded, from the same coefficient descriptor).
+Traces eqResponse(const std::array<double, kParamCount>& norm, double rate, int points, int rev = 1);
 } // namespace mq5::view

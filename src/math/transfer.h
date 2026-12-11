@@ -28,6 +28,11 @@ inline cd highShelf(double f, double rate, double fc, double K, double A) noexce
     const auto s = svf(pAt(f, rate, std::tan(kPi * fc / rate) * std::sqrt(A)), K);
     return A * A * s.hi + K * A * s.bp + s.lo;
 }
+/// Section y = mLow lo + mBand bp + mHigh hi on an SVF at (g,k): the 0.3.0 conventional EQ descriptor.
+inline cd matched(double f, double rate, double g, double k, double mLow, double mBand, double mHigh) noexcept {
+    const auto s = svf(pAt(f, rate, g), k);
+    return mLow * s.lo + mBand * s.bp + mHigh * s.hi;
+}
 inline cd onePoleLow(double f, double rate, double fc) noexcept {
     const cd p = pAt(f, rate, std::tan(kPi * fc / rate));
     return 1.0 / (1.0 + p);

@@ -103,6 +103,7 @@ void Engine::reset() noexcept {
     frameBase_ = 0;
     for (auto& ts : tRing_) ts = {0, 120, 0, 0};
     lastQuarters_ = 0; lastBpm_ = 120; everValid_ = false; haveLast_ = false; runW_ = 1.0;
+    lastBlockHostQ_ = 0; haveBlockHost_ = false; blockHost_ = false;
     eDry_ = eWet_ = 0; agSmooth_ = agTarget_ = agApplied_ = 0; agTick_ = 0;
     audBand_ = -1; audKind_ = AuditionKind::None; audW_ = 0.0; audReqBand_ = -1; audReqKind_ = AuditionKind::None;
     W_ = {}; Wprev_ = {}; wTick_ = -1;
@@ -174,6 +175,13 @@ int Engine::readAnalyzerTap(float* dst, int maxFrames) noexcept {
 }
 
 unsigned Engine::tail() const noexcept { return unsigned(D_) + unsigned(std::ceil(5.0 * F_)); }
+
+void Engine::setSoundRevision(int rev) noexcept {
+    rev = std::clamp(rev, dsp::kSoundRevLegacy, dsp::kSoundRevCurrent);
+    if (rev == soundRev_) return;
+    soundRev_ = rev;
+    for (auto& B : bands_) { B.keyEq = 1e300; B.tthKey = -1.0; B.settled = false; }   // re-derive coefficients
+}
 
 void Engine::markDiscontinuity() noexcept {
     for (auto& d : declip_) d.seam();
@@ -308,19 +316,23 @@ void Engine::updateClipWeights() noexcept {
 
 // ------------------------------------------------------------------ transport
 void Engine::transportAdvance(const Transport& tr, int i) noexcept {
+    // S2.1: the PUMP lane is an oscillator on the musical timeline that never waits for audio or for "play".
+    // While the host plays (or an offline render advances the position without a playing flag) it follows the host
+    // position; when the transport is stopped, or the host gives no position, it free-runs on the sample clock from
+    // the last phase at the last valid tempo (startup fallback 120 BPM). Jumps between the two (play, seek,
+    // recovered PPQ) are re-anchored by the existing 3 ms two-envelope crossfade in pumpGainDb().
     const double bpm = tr.tempoValid && tr.bpm > 0 ? tr.bpm : (everValid_ ? lastBpm_ : 120.0);
-    double q;
-    bool valid = false;
-    if (tr.positionValid) {
-        q = tr.quarters + double(i) * bpm / (60.0 * F_);
-        valid = true; everValid_ = true;
-    } else {
-        q = haveLast_ ? lastQuarters_ + bpm / (60.0 * F_) : double(t_) * bpm / (60.0 * F_);
+    const double qps = bpm / (60.0 * F_);
+    if (i == 0) {
+        const bool hostAdvanced = tr.positionValid && haveBlockHost_ && std::fabs(tr.quarters - lastBlockHostQ_) > 1e-9;
+        blockHost_ = tr.positionValid && (tr.playing || hostAdvanced);
+        if (tr.positionValid) { lastBlockHostQ_ = tr.quarters; haveBlockHost_ = true; }
     }
-    const bool moving = !haveLast_ || std::fabs(q - lastQuarters_) > 1e-12;
-    const bool playing = tr.playing || (valid && moving) || !everValid_;
+    double q;
+    if (blockHost_) { q = tr.quarters + double(i) * qps; everValid_ = true; }
+    else q = haveLast_ ? lastQuarters_ + qps : double(t_) * qps;
     lastQuarters_ = q; lastBpm_ = bpm; haveLast_ = true;
-    tRing_[size_t(t_ % frameLen_)] = {q, bpm, (unsigned char)(valid ? 1 : 0), (unsigned char)(playing ? 1 : 0)};
+    tRing_[size_t(t_ % frameLen_)] = {q, bpm, (unsigned char)(blockHost_ ? 1 : 0), (unsigned char)1};
 }
 
 } // namespace mq5

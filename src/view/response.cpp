@@ -21,7 +21,7 @@ double phys(const std::array<double, kParamCount>& n, uint32_t id) {
 }
 } // namespace
 
-Traces eqResponse(const std::array<double, kParamCount>& n, double F, int points) {
+Traces eqResponse(const std::array<double, kParamCount>& n, double F, int points, int rev) {
     const double R = 2.0 * F, fmax = std::min(24000.0, 0.475 * F);
     Traces t; t.f.resize(size_t(points)); t.dbL = t.dbR = t.dbM = t.dbS = std::vector<double>(size_t(points));
     for (int k = 0; k < points; ++k) {
@@ -48,7 +48,11 @@ Traces eqResponse(const std::array<double, kParamCount>& n, double F, int points
                     if (mode != 0 || shape == 1) continue;   // EQ mode only; FILTER ONLY when Pass
                     const double d = phys(n, base + pid::EqGain);
                     if (d == 0.0) continue;
-                    if (bandHasShape(b)) {
+                    if (rev >= 1) {
+                        const auto m = bandHasShape(b) ? dsp::matchedShelf(b == 0 ? dsp::ShelfSide::Low : dsp::ShelfSide::High, fc, R, q, d, rev)
+                                                       : dsp::matchedBell(fc, R, q, d, rev);
+                        H = xfer::matched(f, R, m.g, m.k, m.mLow, m.mBand, m.mHigh);
+                    } else if (bandHasShape(b)) {
                         const auto c = dsp::shelfCoef(b == 0 ? dsp::ShelfSide::Low : dsp::ShelfSide::High, fc, R, q, d);
                         H = b == 0 ? xfer::lowShelf(f, R, fc, c.K, c.A) : xfer::highShelf(f, R, fc, c.K, c.A);
                     } else {

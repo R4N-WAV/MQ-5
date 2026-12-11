@@ -56,6 +56,86 @@ struct Shelf {
     }
 };
 
+// ---------------------------------------------------------------- 0.3.0 conventional EQ (sound revision 1)
+// Sound revisions: 0 = legacy beta.2 law (proportional gain-Q bell, centre-prewarped bell/shelf, absolute CLIP
+// ceiling), kept for recall of sessions and presets saved before 0.3.0. 1 = this release (see below).
+inline constexpr int kSoundRevLegacy = 0;
+inline constexpr int kSoundRevCurrent = 1;
+
+/// Effective analog bell Q for the conventional EQ.
+/// rev 0: beta.2 proportional law Qe = q + .32 q (1-(q-.2)/4.8)(d/18)^2.
+/// rev 1: sign-symmetric constant bandwidth Qe = q/sqrt2. Calibrated on R4N's -18 dB/200 Hz/Q .7 reference render
+///        (best-fit bell Q .493, this law .495; 60-700 Hz shape RMS .045 dB). Cut/boost stay exact reciprocals.
+inline double bellQe(double q, double d, int rev) noexcept {
+    return rev >= 1 ? q * 0.70710678118654752440 : bellEffectiveQ(q, d);
+}
+
+/// D3.3 slope-matched frequency map parameter b = 2θ/sin2θ - 1 (series below |2θ| < .01).
+inline double slopeMatchB(double theta) noexcept {
+    const double z = 2.0 * theta;
+    if (std::fabs(z) < 0.01) { const double z2 = z * z; return z2 / 6.0 + 7.0 * z2 * z2 / 360.0 + 31.0 * z2 * z2 * z2 / 15120.0; }
+    return z / std::sin(z) - 1.0;
+}
+/// Minimum-phase quadratic (n0,n1,n2) whose |.|^2 at v=j sqrt(u) equals |c0+c1 s+c2 s^2|^2 at X = (1+b)u/(1+bu),
+/// up to the common factor (1+bu)^2 (guarded form of D3.3; at b = 0 returns c unchanged).
+inline void slopeMatchFactor(const double c[3], double b, double n[3]) noexcept {
+    const double a = 1.0 + b;
+    const double w = b * c[0] - a * c[2];
+    const double j = a * b * c[1] * c[1];
+    const double n2 = std::hypot(w, std::sqrt(j));
+    const double J = w >= 0.0 ? w + n2 : j / (n2 - w);
+    n[0] = c[0];
+    n[1] = std::sqrt(a * c[1] * c[1] + 2.0 * c[0] * J);
+    n[2] = n2;
+}
+/// Descriptor for one TPT section realising (n0+n1 v+n2 v^2)/(d0+d1 v+d2 v^2), v = j tan(πν/R)/tanθ:
+/// y = x + (mLow-1) lo + (mBand-k) bp + (mHigh-1) hi on a cell at (g,k).
+struct MatchedCoef { double g{}, k{1.0}, u{}, mLow{1.0}, mBand{1.0}, mHigh{1.0}; };
+inline MatchedCoef matchedFromAnalog(const double N[3], const double Dd[3], double fc, double rate, bool slopeMatch) noexcept {
+    const double theta = kPi * fc / rate;
+    const double b = slopeMatch ? slopeMatchB(theta) : 0.0;
+    double n[3], d[3];
+    slopeMatchFactor(N, b, n);
+    slopeMatchFactor(Dd, b, d);
+    MatchedCoef m;
+    const double sq = std::sqrt(d[0] * d[2]);
+    m.g = std::tan(theta) * std::sqrt(d[0] / d[2]);
+    m.k = d[1] / sq;
+    m.u = m.g / (1.0 + m.g * (m.g + m.k));
+    m.mLow = n[0] / d[0]; m.mBand = n[1] / sq; m.mHigh = n[2] / d[2];
+    return m;
+}
+/// Conventional bell (analog H = (1 + sA/Qe + s^2)/(1 + s/(A Qe) + s^2)).
+inline MatchedCoef matchedBell(double fc, double rate, double q, double d, int rev) noexcept {
+    const double A = std::pow(10.0, d / 40.0), Qe = bellQe(q, d, rev);
+    const double N[3] = {1.0, A / Qe, 1.0}, Dd[3] = {1.0, 1.0 / (A * Qe), 1.0};
+    return matchedFromAnalog(N, Dd, fc, rate, rev >= 1);
+}
+/// Conventional shelves (original second-order law; high = G / low).
+inline MatchedCoef matchedShelf(ShelfSide side, double fc, double rate, double q, double d, int rev) noexcept {
+    const double A = std::pow(10.0, d / 40.0), K = shelfK(q), sA = std::sqrt(A);
+    if (side == ShelfSide::Low) {
+        const double N[3] = {A, K * sA, 1.0}, Dd[3] = {1.0 / A, K / sA, 1.0};
+        return matchedFromAnalog(N, Dd, fc, rate, rev >= 1);
+    }
+    const double N[3] = {A, K * A * sA, A * A}, Dd[3] = {A, K * sA, 1.0};
+    return matchedFromAnalog(N, Dd, fc, rate, rev >= 1);
+}
+/// Section on the existing cell state (s1,s2), updated in state-increment form (D3: no subtraction of nearly
+/// equal states at bass frequencies). Same state coordinates as Cell, so DC priming and warm state carry over.
+struct MatchedSection {
+    static double tick(Cell& c, double x, const MatchedCoef& m) noexcept {
+        const double db = m.u * ((x - c.s2) - (m.g + m.k) * c.s1);
+        const double bp = c.s1 + db;
+        const double dl = m.g * bp;
+        const double lo = c.s2 + dl;
+        const double hi = x - m.k * bp - lo;
+        c.s1 += 2.0 * db;
+        c.s2 += 2.0 * dl;
+        return x + (m.mLow - 1.0) * lo + (m.mBand - m.k) * bp + (m.mHigh - 1.0) * hi;
+    }
+};
+
 /// Creative shape C=k b with k=1/q at frequency fc (unity, real at fc).
 struct CreativeCoef { double g, k, recip; };
 inline CreativeCoef creativeCoef(double fc, double rate, double q) noexcept {

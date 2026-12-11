@@ -340,8 +340,15 @@ void Engine::lineTick(double io[2], double mon[2]) noexcept {
                 B.alphaE = onePoleAlpha(std::clamp(0.45 / fc, 0.002, 0.025), R_);
                 for (int c = 0; c < 2; ++c) B.expand[c].setCorner(R_, fc);
             }
-            if (bandHasShape(b)) B.shelf = dsp::shelfCoef(b == 0 ? dsp::ShelfSide::Low : dsp::ShelfSide::High, fc, R_, q, B.eqGain.v);
-            else B.bell = dsp::bellCoef(fc, R_, q, B.eqGain.v);
+            if (bandHasShape(b)) {
+                const auto side = b == 0 ? dsp::ShelfSide::Low : dsp::ShelfSide::High;
+                if (soundRev_ >= 1) B.meq = dsp::matchedShelf(side, fc, R_, q, B.eqGain.v, soundRev_);
+                else B.shelf = dsp::shelfCoef(side, fc, R_, q, B.eqGain.v);
+            } else {
+                if (soundRev_ >= 1) B.meq = dsp::matchedBell(fc, R_, q, B.eqGain.v, soundRev_);
+                else B.bell = dsp::bellCoef(fc, R_, q, B.eqGain.v);
+            }
+            if (fq) B.clipEnvAlpha = onePoleAlpha(std::clamp(0.75 / fc, 0.0005, 0.012), R_);
         }
     }
 
@@ -412,14 +419,12 @@ void Engine::lineTick(double io[2], double mon[2]) noexcept {
         const bool edge = bandHasShape(b);
         applyGroup(b, x, [](const Cfg& c) { return c.mode == int(Mode::EQ) && c.shape == 0; },
             [&](Lane& l, int, int, double v) {
-                if (edge) {
-                    if (l.fresh & kEq) { cellDC(l.shelf.cell, v); l.fresh &= ~unsigned(kEq); }
-                    const double y = l.shelf.tick(v, B.shelf);
-                    return B.eqGain.v == 0.0 ? v : y;   // d = 0: exact identity, state kept warm
-                }
-                if (l.fresh & kEq) { cellDC(l.bell.cell, v); l.fresh &= ~unsigned(kEq); }
-                const double y = l.bell.tick(v, B.bell);
-                return B.eqGain.v == 0.0 ? v : y;
+                dsp::Cell& cell = edge ? l.shelf.cell : l.bell.cell;
+                if (l.fresh & kEq) { cellDC(cell, v); l.fresh &= ~unsigned(kEq); }
+                double y;
+                if (soundRev_ >= 1) y = dsp::MatchedSection::tick(cell, v, B.meq);   // slope-matched, state increments
+                else y = edge ? l.shelf.tick(v, B.shelf) : l.bell.tick(v, B.bell);    // legacy beta.2 arithmetic
+                return B.eqGain.v == 0.0 ? v : y;   // d = 0: exact identity, state kept warm
             });
     }
 
@@ -563,7 +568,7 @@ void Engine::lineTick(double io[2], double mon[2]) noexcept {
             if (!clipMode) continue;
             const bool allIdle = B.aNonZero == 0;
             if (allIdle) {
-                if (!B.clipIdle) { for (int s = 0; s < 2; ++s) clipStage(b, s).reset(); B.clipIdle = true; }
+                if (!B.clipIdle) { for (int s = 0; s < 2; ++s) clipStage(b, s).reset(); B.clipIdle = true; B.clipEnv = 0.0; }
                 continue;
             }
             B.clipIdle = false;
@@ -581,8 +586,12 @@ void Engine::lineTick(double io[2], double mon[2]) noexcept {
                 }
                 const double wgt = B.aDel / std::max(1.0, den);
                 const double a = std::max(0.0, -B.clipAmt.v);
-                if (a != B.tthKey) { B.tthKey = a; B.tth = std::pow(10.0, (-3.0 - 33.0 * a) / 20.0); }
-                const double Tth = B.tth;
+                // rev 0: beta.2 absolute ceiling T = 10^((-3-33a)/20) (legacy recall).
+                // rev 1 (S2.2): level-relative scale T = sqrt(2e) 10^(-18a/20) from the selected tap's smoothed power,
+                //   computed per R tick below once the taps are known; no threshold ever enables or disables CLIP.
+                if (a != B.tthKey) { B.tthKey = a; B.tth = soundRev_ >= 1 ? std::pow(10.0, -18.0 * a / 20.0) : std::pow(10.0, (-3.0 - 33.0 * a) / 20.0); }
+                double Tth = B.tth;
+                bool envDone = false;
                 const auto knee = dsp::Knee::fromSoftness(B.softness.v);
                 const double bC = B.cDel;
                 double contrib[2] = {0, 0};
@@ -613,6 +622,16 @@ void Engine::lineTick(double io[2], double mon[2]) noexcept {
                     if (nc == 1) tv[0] = selTap(S.lane[0], bus[0]);
                     else if (stereoRoute) { tv[0] = selTap(S.lane[0], bus[0]); tv[1] = selTap(S.lane[1], bus[1]); }
                     else tv[0] = selTap(S.lane[0], av.l * bus[0] + av.r * bus[1]);
+                    if (soundRev_ >= 1) {
+                        if (!envDone) {   // newest config's taps drive the shared scale; linked stereo uses max(L^2, R^2)
+                            const double p = stereoRoute ? std::max(tv[0] * tv[0], tv[1] * tv[1]) : tv[0] * tv[0];
+                            B.clipEnv += B.clipEnvAlpha * (p - B.clipEnv);
+                            if (B.clipEnv < 1e-300) B.clipEnv = 0.0;
+                            envDone = true;
+                        }
+                        // hardware-denormal floor only (-300 dB): true silence gives v = 0 and an exact zero residual
+                        Tth = std::max(std::sqrt(2.0 * B.clipEnv) * B.tth, 1e-15);
+                    }
                     clipStage(b, si).tick(tv, Tth, knee, rv);
                     if (nc == 1) contrib[0] += ws * contain(S.lane[0], rv[0]);
                     else if (stereoRoute) { contrib[0] += ws * contain(S.lane[0], rv[0]); contrib[1] += ws * contain(S.lane[1], rv[1]); }

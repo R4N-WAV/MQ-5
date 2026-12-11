@@ -107,7 +107,8 @@ MQ5_TEST("T11", "state: round trip, transactional rejection of corrupted/truncat
     CHECK(flipsAccepted == 0);
     // presets never carry view state
     const auto fp = factoryPresets();
-    CHECK(fp.size() == 7u);
+    CHECK(fp.size() == 8u);
+    CHECK(fp.front().name == "Init" && fp.front().sound == defaultSound());
     for (auto& p : fp) {
         const auto pb = serializePreset(p);
         Preset q; CHECK(deserializePreset(pb.data(), pb.size(), q));
