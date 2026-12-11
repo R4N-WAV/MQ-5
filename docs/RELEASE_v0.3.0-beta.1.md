@@ -19,6 +19,10 @@ Beta for evaluation. Engineering report: `docs/v0.3.0-beta.1/REPORT.md`.
   whether the band is quiet or loud. Silence stays silent and the centre stays neutral.
 
 ## Interface
+- **Real hardware look:** the panel, knobs, mode levers, settings keys and switches are rendered in 3D (Blender/Cycles):
+  bead-blasted black aluminium with milled pockets, screen-printed legends, screws, matte moulded knobs, an aged
+  white key, smoked glass with fingerprints and dust, and a photographic grain pass so it doesn't look freshly
+  rendered. Readouts glow in recessed LCD windows, mode and button LEDs light up, and the meters are LED ladders.
 - **Larger by default:** a new instance opens at the width of the old largest Scale, in a wider, lower panel.
   Resize it from the bottom-right corner; the size is saved with the project. The Scale button is gone.
 - **All global controls at the top:** Input, Output, Auto Gain, Bypass, one A/B button, Copy, the preset browser,

@@ -28,11 +28,11 @@ BEGIN
     END
 END
 
-// Interface images (ids: src/vst3/mq5_ui_resources.h). Rendered from ui/blender (midnight palette).
-201 RCDATA "ui/bg.png"
-202 RCDATA "ui/knob_amt.png"
-203 RCDATA "ui/knob_frq.png"
-204 RCDATA "ui/knob_q.png"
-205 RCDATA "ui/knob_io.png"
-206 RCDATA "ui/sel.png"
-207 RCDATA "ui/lever.png"
+// Interface images (ids: src/vst3/mq5_ui_resources.h). Rendered by ui/blender/panel030.py.
+301 RCDATA "ui/panel030.jpg"
+302 RCDATA "ui/glass030.png"
+303 RCDATA "ui/knob030.png"
+304 RCDATA "ui/io030.png"
+305 RCDATA "ui/lever030.png"
+306 RCDATA "ui/key030.png"
+307 RCDATA "ui/toggle030.png"
