@@ -373,7 +373,7 @@ int main(int argc, char** argv) {
     CHECK(saveBmp(ed, out + "/editor_modes.bmp"), "creative colours on the response (editor_modes.bmp)");
     // longest values in every readout: nothing may overflow its window
     {
-        struct StatsHead { int count; double a[4096]; double b[4096]; int lr, fr, df; int ticks; double c[4096]; int clockMode; int clippedText; };
+        struct StatsHead { int count; double a[4096]; double b[4096]; int lr, fr, df; int ticks; double c[4096]; int clockMode; int clippedText; wchar_t what[4][64]; };
         const StatsHead* sh = reinterpret_cast<const StatsHead*>(SendMessageW(ed, WM_APP + 8, 0, 0));
         auto P = [&](ParamID id, double plain) { ctrl->setParamNormalized(id, ctrl->plainParamToNormalized(id, plain)); };
         const int before = sh->clippedText;   // read before any longest value is painted
@@ -388,6 +388,7 @@ int main(int argc, char** argv) {
         RedrawWindow(ed, nullptr, nullptr, RDW_INVALIDATE | RDW_UPDATENOW); pump(100);
         CHECK(saveBmp(ed, out + "/editor_extremes.bmp"), "longest values render (editor_extremes.bmp)");
         CHECK(sh->clippedText == before, "no readout or legend overflows its window at the longest values (%d overflow(s))", sh->clippedText - before);
+        for (int i = 0; i < std::min(4, sh->clippedText - before); ++i) std::printf("INFO  overflow: %ls\n", sh->what[(sh->clippedText - 1 - i) % 4]);
         clickAt(topBtn(4)); clickAt(topBtn(4));   // back to +-6 dB
         P(1, 0.0); P(2, 0.0);
     }

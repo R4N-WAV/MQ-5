@@ -413,6 +413,7 @@ struct FrameStats {
     double tickMs[kN]{};              // interval between frame-clock ticks
     int clockMode = -1;               // 1 = compositor (DwmFlush), 0 = high-resolution timer
     int clippedText = 0;              // readouts/legends whose text did not fit their window (must stay 0)
+    wchar_t clippedWhat[4][64]{};     // the last few that did not fit: "text (needed/available px)"
 };
 
 // ------------------------------------------------------------------ editor
@@ -1325,7 +1326,11 @@ private:
         // GDI+'s GenericTypographic() is a cached global that goes stale when GDI+ restarts with the next editor.
         G::StringFormat fmt; fmt.SetFormatFlags(G::StringFormatFlagsNoWrap | G::StringFormatFlagsNoClip);
         g.MeasureString(t.c_str(), int(t.size()), f, G::PointF(0, 0), &fmt, &box);
-        if (box.Width > r.Width + 0.5f || box.Height > r.Height * 1.35f) ++const_cast<FrameStats&>(stats_).clippedText;
+        if (box.Width > r.Width + 0.5f || box.Height > r.Height * 1.35f) {
+            auto& st = const_cast<FrameStats&>(stats_);
+            swprintf(st.clippedWhat[st.clippedText % 4], 64, L"%ls (%.0f/%.0f px)", t.c_str(), box.Width, r.Width);
+            ++st.clippedText;
+        }
     }
     void drawSprite(G::Graphics& g, ScaledStrip& s, int frame, double cx, double cy) {
         if (!s.s || s.s->frames <= 0) return;
