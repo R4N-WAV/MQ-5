@@ -167,7 +167,7 @@ def build_panel(m):
         for i, a in enumerate(ANG):
             ar = math.radians(a)
             tx, ty = lx + LAB_RX * math.sin(ar), ly - LAB_RY * math.cos(ar) - 4
-            ink(f"ml{b}{i}", MODES[i], tx, ty, -1.8 + 0.02, 11.0, m["ink"])
+            ink(f"ml{b}{i}", MODES[i], tx, ty, -1.8 + 0.02, 13.5, m["ink"])
             led(f"mled{b}{i}", tx, ty + 11, -1.8, m["led"], r=1.8)
             c = Vector((lx + 30 * math.sin(ar), BY(ly) + 30 * math.cos(ar), -1.8 + 0.02))
             t = S.box(f"det{b}{i}", c.x, c.y, c.z, 1.6, 6.0, 0.05, m["ink"]); t.rotation_euler = (0, 0, -ar)
@@ -183,19 +183,19 @@ def build_panel(m):
             tx, ty = x0 + TOGGLE[0], HW_TOP + TOGGLE[1]
             S.cylinder(f"nut{b}", 5.5, 1.6, 6, m["metal"], tx, BY(ty), -1.8, bevel=0.4)
             S.cylinder(f"bush{b}", 3.4, 3.0, 32, m["metal"], tx, BY(ty), -1.8, bevel=0.3)
-            ink(f"tsl{b}", "SHELF", tx - 31, ty, -1.8 + 0.02, 8.5, m["ink"])
-            ink(f"tsr{b}", "HP" if b == 0 else "LP", tx + 28, ty, -1.8 + 0.02, 8.5, m["ink"])
+            ink(f"tsl{b}", "SHELF", tx - 33, ty, -1.8 + 0.02, 10.5, m["ink"])
+            ink(f"tsr{b}", "HP" if b == 0 else "LP", tx + 30, ty, -1.8 + 0.02, 10.5, m["ink"])
         for sx in (x0 + 14, x0 + CELL - 14): screw(f"sc{b}{int(sx)}", sx, HW_TOP + HW_H - 16, -1.8, m["screw"])
     # top strip: trims (ticks, legends, LCD windows), push buttons with LED lenses, preset and meter windows
     for ((cx, cy), lab), w in zip(((IN_K, "INPUT"), (OUT_K, "OUTPUT")), IO_WIN):
         ticks(f"io{lab}", cx, cy, IO_D, 0.02, m["ink"], small=True)
-        ink(f"iol{lab}", lab, w[0] + 1, 18, 0.02, 10.0, m["ink"], "LEFT")
+        ink(f"iol{lab}", lab, w[0] + 1, 17, 0.02, 12.5, m["ink"], "LEFT")
         slab(f"iolcd{lab}", w[0] - 1, w[1] - 1, w[2] + 2, w[3] + 2, -2.2, 1.0, m["lcd"], 2.5)
     for k, (lab, x, w, lamp) in enumerate(TOP_BTNS):
         plate(f"btnbez{k}", rrect(x - 3, 13, w + 6, 38, 6.0), [rrect(x - 0.6, 15.4, w + 1.2, 33.2, 4.6)], 0.5, 1.5, m["bezel"], bevel=0.5)
         S.box(f"btn{k}", x + w / 2, BY(32), 1.0, w - 1.0, 31.0, 4.0, m["button"], bevel=2.2)
         if lamp: led(f"bled{k}", x + 13, 32, 3.0, m["led"], r=2.6)
-        if lab: ink(f"btl{k}", lab, x + w / 2 + (7 if lamp else 0), 32, 3.05, 10.5, m["ink"])
+        if lab: ink(f"btl{k}", lab, x + w / 2 + (8 if lamp else 0), 32, 3.05, 13.0, m["ink"])
     ink("pl_a", "‹", PRESET[0] + 15, 32, 0.02, 0.1, m["ink"])   # arrows are drawn live; keep the window clean
     slab("presetlcd", PRESET[0] - 1, PRESET[1] - 1, PRESET[2] + 2, PRESET[3] + 2, -2.2, 1.0, m["lcd"], 3.0)
     slab("meterlcd", METER[0] - 1, METER[1] - 1, METER[2] + 2, METER[3] + 2, -2.2, 1.0, m["lcd"], 3.0)
@@ -203,9 +203,9 @@ def build_panel(m):
         x = METER[0] + 6 + (i // 2) * 42 + (i % 2) * 17
         for s in range(12):
             S.box(f"seg{i}{s}", x + 6, BY(METER[1] + 4 + s * 2.75 + 1.1), -1.15, 11.0, 2.1, 0.08, m["led"])
-    ink("min", "IN", METER[0] + 2, 6, 0.02, 7.5, m["inkdim"], "LEFT"); ink("mout", "OUT", METER[0] + 44, 6, 0.02, 7.5, m["inkdim"], "LEFT")
+    ink("min", "IN", METER[0] + 2, 6, 0.02, 9.0, m["ink"], "LEFT"); ink("mout", "OUT", METER[0] + 44, 6, 0.02, 9.0, m["ink"], "LEFT")
     ink("brand", "MQ-5", 16, 22, 0.02, 25.0, m["ink"], "LEFT")
-    ink("brand2", "R4N", 17, 46, 0.02, 9.5, m["inkdim"], "LEFT")
+    ink("brand2", "R4N", 17, 47, 0.02, 11.0, m["ink"], "LEFT")
     S.box("topline", W / 2, BY(TOP_H), 0.01, W - 24, 0.8, 0.05, m["inkdim"])
     # display: smoked glass well (the plot is drawn by the plug-in, the glass overlay adds the reflections back)
     slab("dispfloor", dx - 1, dy - 1, dw + 2, dh + 2, -4.2, 1.0, m["glass"], 4.0)

@@ -700,15 +700,19 @@ private:
 
     // ---------------------------------------------------------------- text
     std::wstring amountLabel(int b) const {
-        switch (mode(b)) { case 0: return L"GAIN"; case 1: return L"DEPTH"; case 2: return L"COMP • EXPAND"; default: return L"CLIP • DECLIP"; }
+        const double v = phys(amountId(b));
+        switch (mode(b)) {
+        case 0: return L"GAIN"; case 1: return L"DEPTH";
+        case 2: return v < 0 ? L"COMP" : (v > 0 ? L"EXPAND" : L"COMP • EXPAND");
+        default: return v < 0 ? L"CLIP" : (v > 0 ? L"DECLIP" : L"CLIP • DECLIP");
+        }
     }
     std::wstring amountText(int b) const {
         const double v = phys(amountId(b));
         wchar_t t[48];
         switch (mode(b)) {
         case 0: case 1: swprintf(t, 48, L"%+.1f dB", v); if (v == 0.0) swprintf(t, 48, L"0.0 dB"); break;
-        case 2: if (v == 0.0) swprintf(t, 48, L"0 %%"); else swprintf(t, 48, v < 0 ? L"COMP %.0f %%" : L"EXP %.0f %%", std::fabs(v)); break;
-        default: if (v == 0.0) swprintf(t, 48, L"0 %%"); else swprintf(t, 48, v < 0 ? L"CLIP %.0f %%" : L"DECLIP %.0f %%", std::fabs(v)); break;
+        default: swprintf(t, 48, L"%.0f %%", std::fabs(v)); break;   // the legend above names COMP/EXPAND or CLIP/DECLIP
         }
         return minusSign(t);
     }
@@ -1433,8 +1437,7 @@ private:
         }
         {
             const RectD w = win(kFrqWin);
-            lcd(g, L"FREQ", w, fSmall_.get(), leg, G::StringAlignmentNear, false);
-            lcd(g, paramText(bp(b, Freq)), w, fValueS_.get(), val, G::StringAlignmentFar, !byp);
+            lcd(g, paramText(bp(b, Freq)), w, fValueS_.get(), val, G::StringAlignmentFar, !byp);   // the unit names it
         }
         {
             const RectD w = win(kQWin);
@@ -1491,6 +1494,11 @@ private:
             textAt(g, minusSign(t), {X(d.x + 2), Y(p.y + p.h * (j / 4.0) - 9), float(40 * k_), float(18 * k_)}, fAxis_.get(), kInkDim, G::StringAlignmentFar);
         }
         textAt(g, L"dBFS", {X(d.x + 2), Y(d.y + 1), float(40 * k_), float(14 * k_)}, fSmall_.get(), kInkFaint, G::StringAlignmentFar);
+        if (gA.glass) {   // the glass's own reflections and smudges (cached with the grid; the plot is drawn over them)
+            g.ResetTransform();
+            g.SetInterpolationMode(G::InterpolationModeHighQualityBicubic);
+            g.DrawImage(gA.glass.get(), G::RectF(X(d.x) - float(ox), Y(d.y) - float(oy), float(d.w * k_), float(d.h * k_)));
+        }
         dispStaticDirty_ = false;
     }
     // EQ response (exact, from the coefficient law actually loaded) plus the frozen live gain of PUMP/COMP/EXPAND.
@@ -1637,16 +1645,6 @@ private:
                 const double xx = fx(traces_.f[i]);
                 textAt(g, minusSign(t), {X(xx - 60), Y(k2 == 0 ? p.y + p.h - 22 : p.y + 4), float(120 * k_), float(18 * k_)}, fSmall_.get(), kWhite);
             }
-        }
-        if (gA.glass) {   // the glass's own reflections and smudges, laid back over the live plot
-            const int gw = int(std::lround(d.w * k_)), gh = int(std::lround(d.h * k_));
-            if (!glassScaled_ || int(glassScaled_->GetWidth()) != gw) {
-                glassScaled_ = std::make_unique<G::Bitmap>(gw, gh, PixelFormat32bppPARGB);
-                G::Graphics gg(glassScaled_.get());
-                gg.SetInterpolationMode(G::InterpolationModeHighQualityBicubic); gg.SetCompositingMode(G::CompositingModeSourceCopy);
-                gg.DrawImage(gA.glass.get(), G::Rect(0, 0, gw, gh), 0, 0, int(gA.glass->GetWidth()), int(gA.glass->GetHeight()), G::UnitPixel);
-            }
-            g.DrawImage(glassScaled_.get(), X(d.x), Y(d.y), float(gw), float(gh));
         }
         ++stats_.displayFrames;
     }
