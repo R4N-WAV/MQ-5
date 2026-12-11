@@ -630,7 +630,7 @@ private:
         fMenuB_ = mk(16.0, G::FontStyleBold);
         fSmall_ = mk(12.0, G::FontStyleRegular);
         fValueS_ = mk(17.5, G::FontStyleBold);     // single-line LCD windows
-        fValueIO_ = mk(15.5, G::FontStyleBold);    // trim windows: "-24.0 dB" must fit
+        fValueIO_ = mk(15.0, G::FontStyleBold);    // trim windows: "-24.0 dB" must fit with margin
         fonts_ = true;
     }
 
@@ -1371,7 +1371,7 @@ private:
             const double cx = i == 0 ? kInKnobX : kOutKnobX;
             drawDial(g, io_, norm(id), cx, 32);
             const RectD w = kIoWin[i];
-            lcd(g, paramText(id), {w.x + 2, w.y, w.w - 6, w.h}, fValueIO_.get(), kLcd, G::StringAlignmentFar);
+            lcd(g, paramText(id), {w.x + 1, w.y, w.w - 4, w.h}, fValueIO_.get(), kLcd, G::StringAlignmentFar);
             Target t; t.kind = Hit::Dial; t.id = id;
             if (isFocused(t)) focusRing(g, RC(cx, 32, kIoD + 14, kIoD + 14));
         }
