@@ -1,0 +1,65 @@
+== 00 Box tone (the always-on analog line)
+00_box_tone_50Hz_-12dBFS             A  -12.0  B  -12.0 dBFS
+00_box_tone_100Hz_-12dBFS            A  -12.0  B  -12.0 dBFS
+00_box_tone_1000Hz_-12dBFS           A  -12.0  B  -12.0 dBFS
+00_box_tone_100Hz_driven_+6dB        A  -12.0  B  -12.0 dBFS
+00_box_tone_100Hz_driven_+12dB       A  -12.0  B  -12.0 dBFS
+00_box_tone_100Hz_driven_+24dB       A  -12.0  B  -12.0 dBFS
+00_box_tone_100Hz_ISOLATED_+67dB     A  -12.0  B  -12.0 dBFS
+00_box_tone_1000Hz_ISOLATED_+67dB    A  -12.0  B  -12.0 dBFS
+00_box_tone_sweep                    A  -12.0  B  -12.0 dBFS
+00_global_bypass_100Hz               A  -12.0  B  -12.0 dBFS
+== 01 EQ (sweeps: the boost/cut is heard as the sweep passes the band)
+01_eq_bell_B3_1kHz_+12dB             A  -18.0  B   -6.0 dBFS
+01_eq_bell_B3_1kHz_-12dB             A  -18.0  B  -18.0 dBFS
+01_eq_bell_B3_1kHz_+12dB_Q5          A  -18.0  B   -6.0 dBFS
+01_eq_lowshelf_B1_100Hz_+12dB        A  -18.0  B   -6.0 dBFS
+01_eq_highshelf_B5_5kHz_+12dB        A  -18.0  B   -6.1 dBFS
+01_eq_highpass_B1_200Hz_6dBoct       A  -18.0  B  -18.0 dBFS
+01_eq_highpass_B1_200Hz_12dBoct      A  -18.0  B  -18.0 dBFS
+01_eq_highpass_B1_200Hz_18dBoct      A  -18.0  B  -18.0 dBFS
+01_eq_highpass_B1_200Hz_24dBoct      A  -18.0  B  -18.0 dBFS
+01_eq_highpass_B1_200Hz_24dB_resonance A  -18.0  B  -14.7 dBFS
+01_eq_lowpass_B5_2kHz_24dBoct        A  -18.0  B  -18.0 dBFS
+01_eq_band_bypass                    A  -18.0  B  -18.0 dBFS
+== 02 Channel routing (listen on headphones)
+02_route_left_B3_1kHz_+12dB          A  -18.0  B   -6.0 dBFS
+02_route_right_B3_1kHz_+12dB         A  -18.0  B   -6.0 dBFS
+02_route_mid_B3_1kHz_+12dB           A  -18.0  B   -6.0 dBFS
+02_route_side_B3_1kHz_+12dB_centred  A  -18.0  B  -18.0 dBFS
+02_route_side_B3_1kHz_+12dB_leftpanned A  -18.0  B  -10.1 dBFS
+== 03 PUMP (tempo-synced ducking, 120 BPM)
+03_pump_B2_-12dB_quarter             A  -12.0  B  -12.0 dBFS
+03_pump_B2_-6dB_quarter              A  -12.0  B  -12.0 dBFS
+03_pump_B2_+12dB_quarter             A  -12.0  B    0.0 dBFS (file scaled -0.2 dB to avoid clipping)
+03_pump_B2_-12dB_eighth              A  -12.0  B  -12.0 dBFS
+03_pump_B2_-12dB_sixteenth           A  -12.0  B  -12.0 dBFS
+03_pump_B2_-12dB_half                A  -12.0  B  -12.0 dBFS
+03_pump_B2_-12dB_quarter_dotted      A  -12.0  B  -12.0 dBFS
+03_pump_B2_-12dB_quarter_triplet     A  -12.0  B  -12.0 dBFS
+03_pump_B2_-12dB_attack_60pct        A  -12.0  B  -12.0 dBFS
+03_pump_B2_-12dB_release_10pct       A  -12.0  B  -12.0 dBFS
+03_pump_B2_-12dB_offset_+50pct       A  -12.0  B  -12.0 dBFS
+== 04 COMP and EXPAND (optical dynamics)
+04_comp_B3_-40pct_steps              A   -6.0  B   -6.2 dBFS
+04_comp_B3_-80pct_steps              A   -6.0  B   -9.2 dBFS
+04_comp_B3_-80pct_makeup_+6dB        A   -6.0  B   -3.4 dBFS
+04_expand_B3_+80pct_steps            A   -6.0  B   -3.7 dBFS
+04_expand_B3_+80pct_plucks           A  -10.2  B   -7.6 dBFS
+04_comp_B3_-80pct_plucks             A  -10.2  B  -15.9 dBFS
+04_expand_B3_+100pct_steady          A  -12.0  B  -10.3 dBFS
+== 05 CLIP and DECLIP
+05_clip_B3_-40pct_200Hz              A   -6.0  B   -8.1 dBFS
+05_clip_B3_-80pct_200Hz              A   -6.0  B  -14.7 dBFS
+05_clip_B3_-30pct_soft0              A   -6.0  B   -7.2 dBFS
+05_clip_B3_-30pct_soft100            A   -6.0  B   -7.2 dBFS
+05_clip_B3_-30pct_contain0           A   -6.0  B   -7.3 dBFS
+05_clip_B3_-30pct_contain100         A   -6.0  B   -7.1 dBFS
+05_clip_B3_-80pct_sweep              A   -6.0  B   -5.7 dBFS
+05_declip_B1_+100pct_clipped_sine    A  -12.0  B   -6.4 dBFS
+05_declip_B1_+100pct_clean_sine      A   -6.0  B   -6.0 dBFS
+== 06 Global strip
+06_input_+6dB                        A  -18.0  B  -12.0 dBFS
+06_output_-6dB                       A  -18.0  B  -24.0 dBFS
+06_autogain_with_+6dB_EQ             A  -12.0  B  -12.0 dBFS
+06_autogain_with_+12dB_EQ            A   -6.0  B   -6.1 dBFS
